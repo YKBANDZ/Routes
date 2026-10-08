@@ -30,6 +30,18 @@ cp apps/web/.env.example apps/web/.env.local  # add ANTHROPIC_API_KEY, or set RO
 npm run dev                                   # web app at http://localhost:3000
 ```
 
+Database (optional until Phase 2 persistence lands):
+
+```bash
+docker compose up -d            # local PostGIS on localhost:5432 (user/pass/db: routes)
+npm run db:apply                # applies db/schema.sql; safe to re-run
+curl localhost:3000/api/health  # shows ai / db / maps status
+```
+
+No Docker? `brew install postgresql@16 postgis`, create a `routes` database and set
+`DATABASE_URL` in `apps/web/.env.local`. Later, swap `DATABASE_URL` for Supabase's pooled
+connection string; the schema is identical.
+
 Verify before merging anything:
 
 ```bash

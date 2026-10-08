@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches: [develop, main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Typecheck, lint, build
+    runs-on: ubuntu-latest
+    env:
+      ROUTES_AI_MOCK: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run verify
+
+  schema:
+    name: Apply PostGIS schema
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_USER: routes
+          POSTGRES_PASSWORD: routes
+          POSTGRES_DB: routes
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U routes -d routes"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://routes:routes@localhost:5432/routes
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Apply schema
+        run: npm run db:apply
+      - name: Smoke-test schema
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          INSERT INTO users (handle, display_name) VALUES ('ci', 'CI Driver');
+          INSERT INTO routes (author_id, source, visibility, title, path, tags)
+          SELECT id, 'imported', 'public', 'Brighton seafront',
+                 ST_GeomFromText('LINESTRING(-0.15 50.82, -0.13 50.82, -0.11 50.81)', 4326),
+                 '{coastal,quick}'
+          FROM users WHERE handle = 'ci';
+          SELECT title, round(distance_m) AS metres, is_loop,
+                 ST_AsText(start_point) AS start
+          FROM routes;
+          SELECT count(*) AS candidates
+          FROM find_candidate_routes(ST_SetSRID(ST_MakePoint(-0.15, 50.82), 4326), 2000);
+          SQL
