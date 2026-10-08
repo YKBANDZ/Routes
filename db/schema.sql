@@ -1,0 +1,387 @@
+-- =============================================================================
+--  Routes — PostgreSQL + PostGIS schema (Phase 1)
+-- =============================================================================
+--
+--  Design notes
+--  ------------
+--  * All geometries are stored as `geometry(..., 4326)` (WGS-84 lon/lat), which
+--    is what GPS, Mapbox and GeoJSON speak natively. Distances are computed by
+--    casting to `geography` so results are in metres on the spheroid.
+--  * `routes` holds every shareable path regardless of origin (AI-generated,
+--    recorded, imported). `drive_recordings` holds the raw Strava-style
+--    telemetry; publishing a recording creates a `routes` row that points back.
+--  * Live recording appends to `recording_points` (cheap inserts, indexed by
+--    time). On stop, `finalize_drive_recording()` folds the points into a single
+--    LineStringZM (Z = altitude, M = epoch seconds) and computes stats.
+--  * Derived columns (length, start/end points, bbox) are maintained by trigger
+--    rather than generated columns so the SQL stays portable across managed
+--    Postgres providers with older PostGIS versions.
+--
+--  Apply with:  psql "$DATABASE_URL" -f db/schema.sql
+-- =============================================================================
+
+CREATE EXTENSION IF NOT EXISTS postgis;
+CREATE EXTENSION IF NOT EXISTS pgcrypto;   -- gen_random_uuid()
+CREATE EXTENSION IF NOT EXISTS pg_trgm;    -- fuzzy title search
+CREATE EXTENSION IF NOT EXISTS citext;     -- case-insensitive handles
+
+-- -----------------------------------------------------------------------------
+--  Enums
+-- -----------------------------------------------------------------------------
+DO $$ BEGIN
+  CREATE TYPE route_source AS ENUM ('ai_generated', 'recorded', 'imported');
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+DO $$ BEGIN
+  CREATE TYPE route_visibility AS ENUM ('private', 'unlisted', 'public');
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+DO $$ BEGIN
+  CREATE TYPE recording_status AS ENUM ('recording', 'paused', 'completed', 'discarded');
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+DO $$ BEGIN
+  CREATE TYPE waypoint_kind AS ENUM ('start', 'via', 'end', 'poi');
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+-- -----------------------------------------------------------------------------
+--  Shared trigger: updated_at
+-- -----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION set_updated_at() RETURNS trigger AS $$
+BEGIN
+  NEW.updated_at := now();
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+-- -----------------------------------------------------------------------------
+--  users
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS users (
+  id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  handle          citext NOT NULL UNIQUE,
+  display_name    text   NOT NULL,
+  avatar_url      text,
+  -- Coarse home base; lets "near me" work before geolocation permission is granted.
+  home_location   geometry(Point, 4326),
+  units           text   NOT NULL DEFAULT 'km' CHECK (units IN ('km', 'mi')),
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  updated_at      timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS users_home_location_gix ON users USING GIST (home_location);
+DROP TRIGGER IF EXISTS users_set_updated_at ON users;
+CREATE TRIGGER users_set_updated_at BEFORE UPDATE ON users FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+-- -----------------------------------------------------------------------------
+--  drive_recordings  (Strava-style raw drives)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS drive_recordings (
+  id                  uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id             uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  status              recording_status NOT NULL DEFAULT 'recording',
+  title               text,
+  notes               text,
+  started_at          timestamptz NOT NULL DEFAULT now(),
+  ended_at            timestamptz,
+
+  -- Materialised on finalize. X=lon, Y=lat, Z=altitude m, M=epoch seconds.
+  path                geometry(LineStringZM, 4326),
+  distance_m          double precision,
+  elapsed_s           integer,   -- wall clock incl. pauses
+  moving_s            integer,   -- time with speed > 1 m/s
+  avg_speed_mps       real,      -- distance / moving time
+  max_speed_mps       real,
+  elevation_gain_m    real,
+
+  -- AI analysis of the recorded path (Phase 3): suggested tags + rationale.
+  ai_suggested_tags   text[] NOT NULL DEFAULT '{}',
+  ai_analysis         jsonb,
+
+  -- Set when the user publishes the recording as a community route.
+  published_route_id  uuid,
+
+  created_at          timestamptz NOT NULL DEFAULT now(),
+  updated_at          timestamptz NOT NULL DEFAULT now(),
+
+  CHECK (ended_at IS NULL OR ended_at >= started_at)
+);
+CREATE INDEX IF NOT EXISTS drive_recordings_user_started_idx ON drive_recordings (user_id, started_at DESC);
+CREATE INDEX IF NOT EXISTS drive_recordings_path_gix ON drive_recordings USING GIST (path);
+DROP TRIGGER IF EXISTS drive_recordings_set_updated_at ON drive_recordings;
+CREATE TRIGGER drive_recordings_set_updated_at BEFORE UPDATE ON drive_recordings FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+-- Live GPS samples. Append-only during a drive; folded into `path` on finalize.
+CREATE TABLE IF NOT EXISTS recording_points (
+  id            bigserial PRIMARY KEY,
+  recording_id  uuid NOT NULL REFERENCES drive_recordings(id) ON DELETE CASCADE,
+  recorded_at   timestamptz NOT NULL,
+  point         geometry(PointZ, 4326) NOT NULL,   -- Z = altitude in metres (0 if unknown)
+  speed_mps     real,
+  heading_deg   real CHECK (heading_deg IS NULL OR (heading_deg >= 0 AND heading_deg < 360)),
+  accuracy_m    real,
+  -- true for samples captured while paused; excluded from distance/stats.
+  is_paused     boolean NOT NULL DEFAULT false
+);
+CREATE INDEX IF NOT EXISTS recording_points_rec_time_idx ON recording_points (recording_id, recorded_at);
+CREATE INDEX IF NOT EXISTS recording_points_point_gix ON recording_points USING GIST (point);
+
+-- -----------------------------------------------------------------------------
+--  routes  (shareable paths: AI-generated, recorded, imported)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS routes (
+  id                    uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  author_id             uuid REFERENCES users(id) ON DELETE SET NULL,
+  source                route_source     NOT NULL,
+  visibility            route_visibility NOT NULL DEFAULT 'private',
+
+  title                 text NOT NULL,
+  description           text,
+
+  -- The drivable path. 2-D is enough for navigation; elevation lives on recordings.
+  path                  geometry(LineString, 4326) NOT NULL,
+
+  -- Derived by trigger from `path`; indexed for "routes starting near me".
+  start_point           geometry(Point, 4326),
+  end_point             geometry(Point, 4326),
+  bbox                  geometry(Polygon, 4326),
+  distance_m            double precision,
+  is_loop               boolean,           -- start within 500 m of end
+
+  estimated_duration_s  integer,           -- from Mapbox Directions or the recording
+
+  -- Curation metadata.
+  tags                  text[] NOT NULL DEFAULT '{}',          -- e.g. {country_roads,twisty}
+  curviness_score       real CHECK (curviness_score IS NULL OR (curviness_score BETWEEN 0 AND 1)),
+  scenery_score         real CHECK (scenery_score   IS NULL OR (scenery_score   BETWEEN 0 AND 1)),
+
+  -- Provenance for AI routes: the exact DriveQuery (lib/ai/schemas.ts) that
+  -- produced this route, the model, and the raw prompt. Lets us replay/evaluate.
+  ai_query              jsonb,
+  ai_model              text,
+  ai_prompt             text,
+
+  -- Provenance for recorded routes.
+  source_recording_id   uuid REFERENCES drive_recordings(id) ON DELETE SET NULL,
+
+  -- Denormalised social counters, maintained by triggers below.
+  upvote_count          integer NOT NULL DEFAULT 0,
+  review_count          integer NOT NULL DEFAULT 0,
+  drive_count           integer NOT NULL DEFAULT 0,
+  avg_rating            real,
+
+  created_at            timestamptz NOT NULL DEFAULT now(),
+  updated_at            timestamptz NOT NULL DEFAULT now(),
+
+  CHECK (source <> 'ai_generated' OR ai_query IS NOT NULL),
+  CHECK (source <> 'recorded'     OR source_recording_id IS NOT NULL)
+);
+
+ALTER TABLE drive_recordings
+  DROP CONSTRAINT IF EXISTS drive_recordings_published_route_fk,
+  ADD  CONSTRAINT drive_recordings_published_route_fk
+       FOREIGN KEY (published_route_id) REFERENCES routes(id) ON DELETE SET NULL;
+
+CREATE INDEX IF NOT EXISTS routes_path_gix         ON routes USING GIST (path);
+CREATE INDEX IF NOT EXISTS routes_start_point_gix  ON routes USING GIST (start_point);
+CREATE INDEX IF NOT EXISTS routes_bbox_gix         ON routes USING GIST (bbox);
+CREATE INDEX IF NOT EXISTS routes_tags_gin         ON routes USING GIN  (tags);
+CREATE INDEX IF NOT EXISTS routes_ai_query_gin     ON routes USING GIN  (ai_query jsonb_path_ops);
+CREATE INDEX IF NOT EXISTS routes_title_trgm       ON routes USING GIN  (title gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS routes_feed_idx         ON routes (visibility, created_at DESC);
+CREATE INDEX IF NOT EXISTS routes_popular_idx      ON routes (visibility, upvote_count DESC);
+CREATE INDEX IF NOT EXISTS routes_author_idx       ON routes (author_id, created_at DESC);
+
+-- Keep start/end/bbox/length/is_loop in sync with `path`.
+CREATE OR REPLACE FUNCTION routes_derive_from_path() RETURNS trigger AS $$
+BEGIN
+  IF TG_OP = 'INSERT' OR NOT ST_Equals(NEW.path, OLD.path) THEN
+    NEW.start_point := ST_StartPoint(NEW.path);
+    NEW.end_point   := ST_EndPoint(NEW.path);
+    NEW.bbox        := ST_Envelope(NEW.path);
+    NEW.distance_m  := ST_Length(NEW.path::geography);
+    NEW.is_loop     := ST_DWithin(NEW.start_point::geography, NEW.end_point::geography, 500);
+  END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS routes_derive_from_path ON routes;
+CREATE TRIGGER routes_derive_from_path BEFORE INSERT OR UPDATE OF path ON routes
+  FOR EACH ROW EXECUTE FUNCTION routes_derive_from_path();
+
+DROP TRIGGER IF EXISTS routes_set_updated_at ON routes;
+CREATE TRIGGER routes_set_updated_at BEFORE UPDATE ON routes FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+-- Ordered waypoints: the "via" points sent to Mapbox Directions, plus POIs
+-- (viewpoints, cafes) surfaced in navigation.
+CREATE TABLE IF NOT EXISTS route_waypoints (
+  id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  route_id   uuid NOT NULL REFERENCES routes(id) ON DELETE CASCADE,
+  seq        smallint NOT NULL,
+  kind       waypoint_kind NOT NULL DEFAULT 'via',
+  name       text,
+  point      geometry(Point, 4326) NOT NULL,
+  UNIQUE (route_id, seq)
+);
+CREATE INDEX IF NOT EXISTS route_waypoints_point_gix ON route_waypoints USING GIST (point);
+
+-- -----------------------------------------------------------------------------
+--  Social: votes, reviews, "drive this route" events
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS route_votes (
+  route_id    uuid NOT NULL REFERENCES routes(id) ON DELETE CASCADE,
+  user_id     uuid NOT NULL REFERENCES users(id)  ON DELETE CASCADE,
+  value       smallint NOT NULL CHECK (value IN (-1, 1)),
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (route_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS route_reviews (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  route_id    uuid NOT NULL REFERENCES routes(id) ON DELETE CASCADE,
+  user_id     uuid NOT NULL REFERENCES users(id)  ON DELETE CASCADE,
+  rating      smallint NOT NULL CHECK (rating BETWEEN 1 AND 5),
+  body        text,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  updated_at  timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (route_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS route_reviews_route_idx ON route_reviews (route_id, created_at DESC);
+DROP TRIGGER IF EXISTS route_reviews_set_updated_at ON route_reviews;
+CREATE TRIGGER route_reviews_set_updated_at BEFORE UPDATE ON route_reviews FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+-- One row each time someone taps "Drive this route". Links to the recording
+-- they made, if any, so we can later compare planned vs. actual.
+CREATE TABLE IF NOT EXISTS route_drives (
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  route_id      uuid NOT NULL REFERENCES routes(id) ON DELETE CASCADE,
+  user_id       uuid REFERENCES users(id) ON DELETE SET NULL,
+  recording_id  uuid REFERENCES drive_recordings(id) ON DELETE SET NULL,
+  started_at    timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS route_drives_route_idx ON route_drives (route_id, started_at DESC);
+
+-- Counter maintenance -----------------------------------------------------------
+CREATE OR REPLACE FUNCTION routes_refresh_vote_count() RETURNS trigger AS $$
+DECLARE target uuid := COALESCE(NEW.route_id, OLD.route_id);
+BEGIN
+  UPDATE routes
+     SET upvote_count = (SELECT COALESCE(SUM(value), 0) FROM route_votes WHERE route_id = target)
+   WHERE id = target;
+  RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS route_votes_refresh ON route_votes;
+CREATE TRIGGER route_votes_refresh AFTER INSERT OR UPDATE OR DELETE ON route_votes
+  FOR EACH ROW EXECUTE FUNCTION routes_refresh_vote_count();
+
+CREATE OR REPLACE FUNCTION routes_refresh_review_stats() RETURNS trigger AS $$
+DECLARE target uuid := COALESCE(NEW.route_id, OLD.route_id);
+BEGIN
+  UPDATE routes r
+     SET review_count = s.cnt,
+         avg_rating   = s.avg
+    FROM (SELECT COUNT(*) AS cnt, AVG(rating)::real AS avg FROM route_reviews WHERE route_id = target) s
+   WHERE r.id = target;
+  RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS route_reviews_refresh ON route_reviews;
+CREATE TRIGGER route_reviews_refresh AFTER INSERT OR UPDATE OR DELETE ON route_reviews
+  FOR EACH ROW EXECUTE FUNCTION routes_refresh_review_stats();
+
+CREATE OR REPLACE FUNCTION routes_bump_drive_count() RETURNS trigger AS $$
+BEGIN
+  UPDATE routes SET drive_count = drive_count + 1 WHERE id = NEW.route_id;
+  RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS route_drives_bump ON route_drives;
+CREATE TRIGGER route_drives_bump AFTER INSERT ON route_drives
+  FOR EACH ROW EXECUTE FUNCTION routes_bump_drive_count();
+
+-- -----------------------------------------------------------------------------
+--  Functions used by the AI curation pipeline and the recorder
+-- -----------------------------------------------------------------------------
+
+-- Fold live samples into a single LineStringZM and compute stats.
+-- Called once when the driver taps Stop.
+CREATE OR REPLACE FUNCTION finalize_drive_recording(p_recording_id uuid) RETURNS drive_recordings AS $$
+DECLARE
+  rec drive_recordings;
+BEGIN
+  WITH pts AS (
+    SELECT point, recorded_at, speed_mps
+      FROM recording_points
+     WHERE recording_id = p_recording_id AND NOT is_paused
+     ORDER BY recorded_at
+  ),
+  line AS (
+    SELECT ST_MakeLine(
+             ST_SetSRID(ST_MakePoint(ST_X(point), ST_Y(point), COALESCE(ST_Z(point), 0),
+                                     EXTRACT(EPOCH FROM recorded_at)), 4326)
+             ORDER BY recorded_at
+           ) AS geom
+      FROM pts
+  ),
+  stats AS (
+    SELECT COUNT(*) FILTER (WHERE speed_mps > 1)              AS moving_samples,
+           MAX(speed_mps)                                       AS max_speed,
+           MIN(recorded_at)                                     AS first_at,
+           MAX(recorded_at)                                     AS last_at
+      FROM pts
+  )
+  UPDATE drive_recordings d
+     SET path          = line.geom,
+         distance_m    = ST_Length(line.geom::geography),
+         elapsed_s     = EXTRACT(EPOCH FROM (COALESCE(d.ended_at, now()) - d.started_at))::int,
+         -- Samples are ~1 Hz in Phase 3's recorder, so moving samples ≈ moving seconds.
+         moving_s      = stats.moving_samples,
+         avg_speed_mps = CASE WHEN stats.moving_samples > 0
+                              THEN (ST_Length(line.geom::geography) / stats.moving_samples)::real END,
+         max_speed_mps = stats.max_speed,
+         status        = 'completed',
+         ended_at      = COALESCE(d.ended_at, stats.last_at, now())
+    FROM line, stats
+   WHERE d.id = p_recording_id
+  RETURNING d.* INTO rec;
+  RETURN rec;
+END;
+$$ LANGUAGE plpgsql;
+
+-- Community routes starting within `p_radius_m` of a point, optionally
+-- filtered by length window and tags. This is the "historical community
+-- routes" lookup the AI curator runs before falling back to Mapbox.
+CREATE OR REPLACE FUNCTION find_candidate_routes(
+  p_origin        geometry,          -- Point, SRID 4326
+  p_radius_m      double precision,
+  p_min_m         double precision DEFAULT NULL,
+  p_max_m         double precision DEFAULT NULL,
+  p_required_tags text[]           DEFAULT NULL,  -- all must match
+  p_loop_only     boolean          DEFAULT false,
+  p_limit         integer          DEFAULT 20
+) RETURNS SETOF routes AS $$
+  SELECT r.*
+    FROM routes r
+   WHERE r.visibility = 'public'
+     AND ST_DWithin(r.start_point::geography, p_origin::geography, p_radius_m)
+     AND (p_min_m IS NULL OR r.distance_m >= p_min_m)
+     AND (p_max_m IS NULL OR r.distance_m <= p_max_m)
+     AND (p_required_tags IS NULL OR r.tags @> p_required_tags)
+     AND (NOT p_loop_only OR r.is_loop)
+   ORDER BY r.upvote_count DESC, ST_Distance(r.start_point::geography, p_origin::geography)
+   LIMIT p_limit;
+$$ LANGUAGE sql STABLE;
+
+-- Convenience view for the social feed.
+CREATE OR REPLACE VIEW public_route_feed AS
+SELECT r.id, r.title, r.description, r.source, r.tags,
+       r.distance_m, r.estimated_duration_s, r.is_loop,
+       r.upvote_count, r.review_count, r.drive_count, r.avg_rating,
+       ST_AsGeoJSON(r.start_point)::jsonb AS start_point_geojson,
+       ST_AsGeoJSON(r.bbox)::jsonb        AS bbox_geojson,
+       u.handle AS author_handle, u.display_name AS author_name, u.avatar_url AS author_avatar,
+       r.created_at
+  FROM routes r
+  LEFT JOIN users u ON u.id = r.author_id
+ WHERE r.visibility = 'public';
