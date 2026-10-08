@@ -50,7 +50,7 @@ and testable, and lets us swap the routing engine without touching prompts.
 
 We call `client.messages.parse()` with `output_config.format = zodOutputFormat(DriveQuerySchema)`.
 
-* The Zod schema in `src/lib/ai/schemas.ts` is converted to JSON Schema and sent with the request.
+* The Zod schema in `packages/shared/src/drive-query.ts` is converted to JSON Schema and sent with the request.
   The API grammar-constrains generation to that shape, so we never get prose, markdown fences or
   missing keys.
 * On return, the same Zod schema validates the JSON (`parsed_output`). Enum membership and numeric
@@ -81,13 +81,13 @@ POST /api/ai/parse-drive
 }
 ```
 
-Smart tags carry a `promptFragment` (see `src/components/planner/smartTags.ts`) that is rendered
+Smart tags carry a `promptFragment` (see `packages/shared/src/smart-tags.ts`) that is rendered
 into the user message as plain English, so the model treats tags and typed text uniformly and
 adding a tag is a one-line change.
 
 ### 2.4 DriveQuery — the JSON schema the LLM must output
 
-Authoritative definition: `src/lib/ai/schemas.ts` (`DriveQuerySchema`). Rendered as JSON Schema:
+Authoritative definition: `packages/shared/src/drive-query.ts` (`DriveQuerySchema`). Rendered as JSON Schema:
 
 ```jsonc
 {
@@ -214,7 +214,7 @@ Example output for the request above:
 
 ### 2.7 Mock mode
 
-`ROUTES_AI_MOCK=true` swaps Claude for `lib/ai/mockParser.ts`, a keyword heuristic that returns
+`ROUTES_AI_MOCK=true` swaps Claude for `apps/web/src/lib/ai/mockParser.ts`, a keyword heuristic that returns
 the same `DriveQuery` shape. It exists so the UI and API contract can be developed and tested
 offline. It is deliberately dumb and never used in production.
 

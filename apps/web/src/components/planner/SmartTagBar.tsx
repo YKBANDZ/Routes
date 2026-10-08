@@ -26,8 +26,9 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
+import { SMART_TAGS, SMART_TAG_GROUPS, type SmartTagIcon } from "@routes/shared";
+
 import { cn } from "@/lib/utils/cn";
-import { SMART_TAGS, SMART_TAG_GROUPS, type SmartTagIcon } from "./smartTags";
 
 /** Maps the string icon names in smartTags.ts to Lucide components. */
 const ICONS: Record<SmartTagIcon, LucideIcon> = {

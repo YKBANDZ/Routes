@@ -1,0 +1,8 @@
+/**
+ * @routes/shared — the platform-neutral core of Routes.
+ *
+ * Consumed as TypeScript source by Next.js (via `transpilePackages`) and by
+ * Expo/Metro, so nothing in here may import React, Node, or browser APIs.
+ */
+export * from "./drive-query";
+export * from "./smart-tags";

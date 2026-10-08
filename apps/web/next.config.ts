@@ -1,7 +1,8 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  // @routes/shared is consumed as TypeScript source, so Next must compile it.
+  transpilePackages: ["@routes/shared"],
   cacheComponents: true,
   partialPrefetching: true,
   turbopack: {

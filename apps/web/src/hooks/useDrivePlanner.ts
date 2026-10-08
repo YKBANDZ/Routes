@@ -10,8 +10,13 @@
  */
 import { useCallback, useEffect, useReducer, useRef } from "react";
 
-import type { DriveQuery, ParseDriveErrorCode, ParseDriveResponse } from "@/lib/ai/schemas";
-import { SINGLE_SELECT_GROUPS, getSmartTag } from "@/components/planner/smartTags";
+import {
+  SINGLE_SELECT_GROUPS,
+  getSmartTag,
+  type DriveQuery,
+  type ParseDriveErrorCode,
+  type ParseDriveResponse,
+} from "@routes/shared";
 
 /* -------------------------------------------------------------------------- */
 /*  State                                                                      */

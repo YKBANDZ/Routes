@@ -16,7 +16,7 @@ import {
   ParseDriveRequestSchema,
   type ParseDriveErrorCode,
   type ParseDriveResponse,
-} from "@/lib/ai/schemas";
+} from "@routes/shared";
 
 // Note: this handler runs on the Node.js runtime (the default). Do not move it
 // to the edge runtime; the Anthropic SDK needs Node APIs.

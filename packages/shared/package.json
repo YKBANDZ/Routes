@@ -1,0 +1,25 @@
+{
+  "name": "@routes/shared",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Code shared by the Routes web app, API and mobile app: AI contracts, smart tags, domain types.",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "sideEffects": false,
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "typescript": "^5"
+  }
+}

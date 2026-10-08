@@ -6,9 +6,13 @@
  * request (the driver's text, tags, local time, location) belongs in
  * `buildDriveParserUserMessage`, never in the system prompt.
  */
-import type { ParseDriveRequest } from "./schemas";
-import { ROAD_ARCHETYPES, DRIVE_VIBES, AVOIDANCES } from "./schemas";
-import { SMART_TAGS } from "@/components/planner/smartTags";
+import {
+  AVOIDANCES,
+  DRIVE_VIBES,
+  ROAD_ARCHETYPES,
+  SMART_TAGS,
+  type ParseDriveRequest,
+} from "@routes/shared";
 
 /**
  * Stable system prompt. Describes the job, the vocabulary and the judgement
