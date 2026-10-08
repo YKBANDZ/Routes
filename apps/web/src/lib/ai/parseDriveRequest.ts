@@ -24,7 +24,7 @@ import {
   type ParseDriveErrorCode,
   type ParseDriveRequest,
   type ParseDriveResponse,
-} from "./schemas";
+} from "@routes/shared";
 
 /** Structured-output format derived once from the Zod schema. */
 const DRIVE_QUERY_FORMAT = zodOutputFormat(DriveQuerySchema);

@@ -5,14 +5,14 @@
  * planner UI, API envelope and downstream code paths can be exercised without
  * an API key. It is intentionally simple and is NOT a fallback in production.
  */
-import { SMART_TAGS } from "@/components/planner/smartTags";
 import {
+  SMART_TAGS,
   type Avoidance,
   type DriveQuery,
   type DriveVibe,
   type ParseDriveRequest,
   type RoadArchetype,
-} from "./schemas";
+} from "@routes/shared";
 
 /** Unique, order-preserving. */
 function uniq<T>(items: T[]): T[] {

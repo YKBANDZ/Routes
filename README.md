@@ -25,9 +25,9 @@ and share them with the community.
 ## Quick start
 
 ```bash
-npm install
-cp .env.example .env.local      # add ANTHROPIC_API_KEY, or set ROUTES_AI_MOCK=true
-npm run dev                     # http://localhost:3000
+npm install                                   # installs every workspace
+cp apps/web/.env.example apps/web/.env.local  # add ANTHROPIC_API_KEY, or set ROUTES_AI_MOCK=true
+npm run dev                                   # web app at http://localhost:3000
 ```
 
 Verify before merging anything:
@@ -38,37 +38,42 @@ npm run verify                  # typecheck + lint + production build
 
 ## Project layout
 
+This is an npm-workspaces monorepo. The web app and API live in `apps/web`, the React Native app
+will live in `apps/mobile`, and everything platform-neutral lives in `packages/shared`.
+
 ```
 Routes/
+├── package.json                   Workspace root: dev / build / lint / typecheck / verify
+├── apps/
+│   ├── web/                       Next.js 16 app + API route handlers (the backend for mobile too)
+│   │   ├── src/app/
+│   │   │   ├── layout.tsx         Root layout, fonts, metadata, viewport
+│   │   │   ├── page.tsx           Home: renders the AI Drive Planner
+│   │   │   ├── globals.css        Dark-first theme tokens
+│   │   │   └── api/ai/parse-drive/route.ts   POST: validate → parseDriveRequest → typed envelope
+│   │   ├── src/components/planner/
+│   │   │   ├── AIDrivePlanner.tsx     Chat-centric input, tags, loading/error/result states
+│   │   │   ├── SmartTagBar.tsx        Grouped mix-and-match tag chips
+│   │   │   └── DriveIntentSummary.tsx Renders the parsed DriveQuery back to the driver
+│   │   ├── src/hooks/useDrivePlanner.ts   Reducer-based state machine + fetch/cancel
+│   │   ├── src/lib/ai/
+│   │   │   ├── prompts.ts         Cached system prompt + per-request user message builder
+│   │   │   ├── parseDriveRequest.ts  Claude structured-output call with typed errors
+│   │   │   ├── client.ts          SDK singleton, model + mock-mode config
+│   │   │   └── mockParser.ts      Offline keyword stand-in (ROUTES_AI_MOCK=true)
+│   │   └── .env.example
+│   └── mobile/                    (Phase 2) Expo / React Native app: recorder + navigation
+├── packages/
+│   └── shared/                    @routes/shared — no React, Node or browser imports
+│       └── src/
+│           ├── drive-query.ts     Zod: DriveQuery (LLM output) + API request/response contracts
+│           └── smart-tags.ts      Tag definitions + the English the AI sees for each
 ├── db/
 │   └── schema.sql                 PostGIS schema: routes, recordings, social, curation functions
-├── docs/
-│   ├── ARCHITECTURE.md            AI layer, DriveQuery JSON schema, data model
-│   ├── PHASE_2.md                 Next build checklist
-│   └── BRANCHING.md               main / develop / feature workflow
-├── src/
-│   ├── app/
-│   │   ├── layout.tsx             Root layout, fonts, metadata, viewport
-│   │   ├── page.tsx               Home: renders the AI Drive Planner
-│   │   ├── globals.css            Dark-first theme tokens
-│   │   └── api/ai/parse-drive/
-│   │       └── route.ts           POST: validate → parseDriveRequest → typed envelope
-│   ├── components/planner/
-│   │   ├── AIDrivePlanner.tsx     Chat-centric input, tags, loading/error/result states
-│   │   ├── SmartTagBar.tsx        Grouped mix-and-match tag chips
-│   │   ├── DriveIntentSummary.tsx Renders the parsed DriveQuery back to the driver
-│   │   └── smartTags.ts           Tag definitions + the English the AI sees for each
-│   ├── hooks/
-│   │   └── useDrivePlanner.ts     Reducer-based state machine + fetch/cancel
-│   └── lib/
-│       ├── ai/
-│       │   ├── schemas.ts         Zod: DriveQuery (LLM output) + API request/response
-│       │   ├── prompts.ts         Cached system prompt + per-request user message builder
-│       │   ├── parseDriveRequest.ts  Claude structured-output call with typed errors
-│       │   ├── client.ts          SDK singleton, model + mock-mode config
-│       │   └── mockParser.ts      Offline keyword stand-in (ROUTES_AI_MOCK=true)
-│       └── utils/cn.ts
-└── .env.example
+└── docs/
+    ├── ARCHITECTURE.md            AI layer, DriveQuery JSON schema, data model
+    ├── PHASE_2.md                 Build checklist
+    └── BRANCHING.md               main / develop / feature workflow
 ```
 
 ## Scripts

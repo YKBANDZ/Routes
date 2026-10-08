@@ -6,8 +6,9 @@
  * special-casing tag IDs in the prompt) means adding a tag is a one-line
  * change and the LLM treats tags and typed text uniformly.
  *
- * This module is imported by both client components and the server-side
- * prompt builder, so it must stay free of React / browser / Node imports.
+ * This module is imported by web client components, the server-side prompt
+ * builder and the mobile app, so it must stay free of React / browser / Node
+ * imports.
  */
 
 export type SmartTagGroup = "duration" | "road" | "vibe";

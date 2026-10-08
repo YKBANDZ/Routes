@@ -10,7 +10,7 @@
 import { motion } from "framer-motion";
 import { Ban, Clock, CircleHelp, Gauge, Map as MapIcon, Milestone, Route, Sparkles } from "lucide-react";
 
-import type { DriveQuery } from "@/lib/ai/schemas";
+import type { DriveQuery } from "@routes/shared";
 import { cn } from "@/lib/utils/cn";
 
 export interface DriveIntentSummaryProps {

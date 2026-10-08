@@ -1,33 +1,20 @@
 {
-  "name": "routes",
+  "name": "routes-monorepo",
   "version": "0.1.0",
   "private": true,
+  "description": "Routes: AI-native drive curator and Strava-style drive recorder.",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
-    "lint": "eslint",
-    "typecheck": "tsc --noEmit",
+    "dev": "npm run dev --workspace apps/web",
+    "build": "npm run build --workspace apps/web",
+    "lint": "npm run lint --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
     "verify": "npm run typecheck && npm run lint && npm run build"
   },
-  "dependencies": {
-    "@anthropic-ai/sdk": "^0.132.1",
-    "framer-motion": "^14.0.0",
-    "lucide-react": "^1.53.0",
-    "next": "16.4.0",
-    "react": "19.3.0",
-    "react-dom": "19.3.0",
-    "server-only": "^0.0.1",
-    "zod": "^4.6.5"
-  },
-  "devDependencies": {
-    "@tailwindcss/turbopack": "^4",
-    "@types/node": "^20",
-    "@types/react": "^19",
-    "@types/react-dom": "^19",
-    "eslint": "^9",
-    "eslint-config-next": "16.4.0",
-    "tailwindcss": "^4",
-    "typescript": "^5"
+  "engines": {
+    "node": ">=22"
   }
 }
