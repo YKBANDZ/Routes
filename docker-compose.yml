@@ -1,0 +1,30 @@
+# Local PostGIS for development. Mirrors what Supabase provides (Postgres 16 +
+# PostGIS), so switching to Supabase later is a DATABASE_URL change.
+#
+#   docker compose up -d          # start
+#   npm run db:apply              # apply db/schema.sql
+#   docker compose down -v        # wipe
+#
+# No Docker? `brew install postgresql@16 postgis`, create a database called
+# `routes`, and point DATABASE_URL at it. db/schema.sql works on either.
+
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    container_name: routes-db
+    environment:
+      POSTGRES_USER: routes
+      POSTGRES_PASSWORD: routes
+      POSTGRES_DB: routes
+    ports:
+      - "5432:5432"
+    volumes:
+      - routes-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U routes -d routes"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  routes-db-data:

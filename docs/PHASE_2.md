@@ -5,14 +5,19 @@ Phase 1 delivered the AI parsing layer, the planner UI and the data model. Phase
 
 ## A. Infrastructure
 
-- [ ] **A1. Postgres + PostGIS locally.** `docker-compose.yml` with `postgis/postgis:16-3.4`,
-      apply `db/schema.sql` on boot, document `DATABASE_URL` in `.env.example`.
-- [ ] **A2. DB client.** Add `postgres` (porsager) or Drizzle with a PostGIS-aware helper
-      (`ST_AsGeoJSON` in, `ST_GeomFromGeoJSON` out). Typed row models in `src/lib/db/`.
-- [ ] **A3. Secrets + env validation.** `src/lib/env.ts` with Zod-validated `process.env`
-      (Anthropic key, Mapbox token, `DATABASE_URL`). Fail fast at boot.
-- [ ] **A4. CI.** GitHub Actions: `tsc --noEmit`, `eslint`, `next build` on every PR; required
-      checks for `develop` and `main` (see `docs/BRANCHING.md`).
+- [x] **A0. Monorepo.** `apps/web`, `packages/shared`, room for `apps/mobile`. (PR #2)
+- [x] **A1. Postgres + PostGIS locally.** `docker-compose.yml` with `postgis/postgis:16-3.4`,
+      `npm run db:apply` applies `db/schema.sql`, `DATABASE_URL` documented in `.env.example`.
+- [x] **A2. DB client.** `postgres` (postgres.js) lazy singleton in `apps/web/src/lib/db/client.ts`,
+      Supabase-pooler safe; `/api/health` reports DB + PostGIS status. GeoJSON helpers and typed
+      row models arrive with E1 (first persistence feature).
+- [x] **A3. Env validation.** `apps/web/src/lib/env.ts`, Zod-validated, everything optional so
+      the app boots with no accounts; features report "unconfigured" instead of crashing.
+- [x] **A4. CI.** `.github/workflows/ci.yml`: verify (typecheck, lint, build) + a PostGIS service
+      job that applies the schema and smoke-tests inserts and `find_candidate_routes()`.
+      Still to do by hand: mark both jobs as required checks on `develop` and `main`.
+- [ ] **A5. Mobile app scaffold.** `apps/mobile` with Expo (dev-build workflow), shared package
+      wired through Metro, sign-in placeholder, health-check screen hitting `/api/health`.
 
 ## B. Mapbox integration
 

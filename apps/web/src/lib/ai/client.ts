@@ -8,14 +8,16 @@
 import "server-only";
 import Anthropic from "@anthropic-ai/sdk";
 
+import { getEnv } from "@/lib/env";
+
 /** Model used for intent parsing. Override with ROUTES_AI_MODEL. */
-export const DRIVE_PARSER_MODEL = process.env.ROUTES_AI_MODEL ?? "claude-opus-5-5";
+export const DRIVE_PARSER_MODEL = getEnv().ROUTES_AI_MODEL;
 
 /**
  * When true, the parser returns a deterministic keyword-based result instead of
  * calling Claude. Lets the UI be developed and tested without an API key.
  */
-export const AI_MOCK_MODE = process.env.ROUTES_AI_MOCK === "true";
+export const AI_MOCK_MODE = getEnv().ROUTES_AI_MOCK;
 
 let client: Anthropic | null = null;
 
