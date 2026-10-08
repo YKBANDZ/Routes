@@ -5,5 +5,6 @@
  * Expo/Metro, so nothing in here may import React, Node, or browser APIs.
  */
 export * from "./drive-query";
+export * from "./geo";
 export * from "./smart-tags";
 export * from "./units";

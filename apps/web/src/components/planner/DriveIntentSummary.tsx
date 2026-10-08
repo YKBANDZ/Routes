@@ -8,10 +8,18 @@
  * map replaces the placeholder below it.
  */
 import { motion } from "framer-motion";
-import { Ban, Clock, CircleHelp, Gauge, Map as MapIcon, Milestone, Route, Sparkles } from "lucide-react";
+import { Ban, Clock, CircleHelp, Gauge, Milestone, Route, Sparkles } from "lucide-react";
 
-import { DEFAULT_UNITS, formatDistance, formatMinutes, type DistanceUnit, type DriveQuery } from "@routes/shared";
+import {
+  DEFAULT_UNITS,
+  formatDistance,
+  formatMinutes,
+  type DistanceUnit,
+  type DriveQuery,
+  type RouteFeature,
+} from "@routes/shared";
 
+import { RouteMap } from "@/components/map/RouteMap";
 import { cn } from "@/lib/utils/cn";
 
 export interface DriveIntentSummaryProps {
@@ -21,6 +29,8 @@ export interface DriveIntentSummaryProps {
   latencyMs: number;
   /** Display units. Defaults to the launch-region default (miles). */
   units?: DistanceUnit;
+  /** The curated route to draw on the map, once the routing engine has produced one. */
+  route?: RouteFeature | null;
   /** Phase 2 hook: generate the real route. Omit to render the button disabled. */
   onBuildRoute?: (query: DriveQuery) => void;
 }
@@ -72,6 +82,7 @@ export function DriveIntentSummary({
   mock,
   latencyMs,
   units = DEFAULT_UNITS,
+  route = null,
   onBuildRoute,
 }: DriveIntentSummaryProps) {
   const { duration, distance } = query;
@@ -167,11 +178,13 @@ export function DriveIntentSummary({
         </div>
       </div>
 
-      {/* Map placeholder + CTA (Phase 2) ---------------------------------- */}
-      <div className="flex h-36 flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-zinc-700 bg-zinc-900/40 text-zinc-500">
-        <MapIcon className="size-6" aria-hidden="true" />
-        <span className="text-xs">Route preview arrives in Phase 2 (Mapbox)</span>
-      </div>
+      {/* Map: shows the driver's area now, the curated route once built ---- */}
+      <RouteMap route={route} className="h-56 sm:h-72" />
+      {!route && (
+        <p className="-mt-2 text-xs text-zinc-500">
+          Your route will appear here once the curation engine lands (Phase 2, section C).
+        </p>
+      )}
 
       <button
         type="button"
