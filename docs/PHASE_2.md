@@ -25,8 +25,11 @@ Phase 1 delivered the AI parsing layer, the planner UI and the data model. Phase
 
 ## B. Mapbox integration
 
-- [ ] **B1. Map shell.** `src/components/map/RouteMap.tsx` wrapping Mapbox GL JS (dynamic import,
-      `ssr: false`), dark style, user-location control, GeoJSON source + line layer for a route.
+- [x] **B1. Map shell.** `apps/web/src/components/map/RouteMap.tsx` wrapping Mapbox GL JS v3
+      (lazy import inside an effect, so it is SSR-safe), dark style, locate control, GeoJSON
+      source + casing/line layers that fit the viewport to a `RouteFeature`. Shared geo types and
+      helpers (`LngLat`, `RouteFeature`, `bboxOf`, `haversineM`, `lineLengthM`) in
+      `packages/shared/src/geo.ts`. Rendered in the result card in place of the placeholder.
 - [ ] **B2. Geocoding.** `src/lib/geo/geocode.ts` for `start.place_query` / `end.place_query` /
       `must_include` using Mapbox Geocoding v6 with `country=GB` bias and `proximity` from the driver; cache results in memory + DB.
 - [ ] **B3. Directions wrapper.** `src/lib/geo/directions.ts`: typed call to Mapbox Directions
