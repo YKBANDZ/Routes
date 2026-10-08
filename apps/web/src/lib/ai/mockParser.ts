@@ -7,6 +7,7 @@
  */
 import {
   SMART_TAGS,
+  milesToKm,
   type Avoidance,
   type DriveQuery,
   type DriveVibe,
@@ -19,18 +20,42 @@ function uniq<T>(items: T[]): T[] {
   return Array.from(new Set(items));
 }
 
+/** "a couple of hours" → "2 hours", "three hours" → "3 hours", so one numeric regex covers both. */
+const WORD_NUMBERS: ReadonlyArray<[RegExp, string]> = [
+  [/\b(a couple of|couple of|two)\b/g, "2"],
+  [/\bthree\b/g, "3"],
+  [/\bfour\b/g, "4"],
+  [/\bfive\b/g, "5"],
+  [/\bsix\b/g, "6"],
+  [/\b(an|one)\s+(?=hour|hr)/g, "1 "],
+];
+
+function normaliseNumbers(text: string): string {
+  return WORD_NUMBERS.reduce((acc, [pattern, replacement]) => acc.replace(pattern, replacement), text);
+}
+
 /** Pull the first number before "min"/"hour" style words. */
-function extractMinutes(text: string): number | null {
+function extractMinutes(raw: string): number | null {
+  const text = normaliseNumbers(raw);
+  if (/\bhalf an hour\b/.test(text)) return 30;
   // Accept "1 hour", "1-hour", "1.5hrs", "90 mins", "90-minute".
   const hours = text.match(/(\d+(?:\.\d+)?)[\s-]*(?:h|hr|hrs|hour|hours)\b/);
   if (hours) return Math.round(parseFloat(hours[1]) * 60);
   const mins = text.match(/(\d+)[\s-]*(?:m|min|mins|minute|minutes)\b/);
   if (mins) return parseInt(mins[1], 10);
-  if (/\ban hour\b/.test(text)) return 60;
-  if (/\bhalf an hour\b/.test(text)) return 30;
   if (/\bquick\b/.test(text)) return 30;
   if (/\bhalf a day\b/.test(text)) return 240;
   if (/\b(all day|long haul)\b/.test(text)) return 360;
+  return null;
+}
+
+/** "50 miles" → 80.5 km; "80 km" → 80. UK default: a bare "miles" word wins. */
+function extractKm(raw: string): number | null {
+  const text = normaliseNumbers(raw);
+  const miles = text.match(/(\d+(?:\.\d+)?)[\s-]*(?:mi|mile|miles)\b/);
+  if (miles) return Math.round(milesToKm(parseFloat(miles[1])) * 10) / 10;
+  const km = text.match(/(\d+(?:\.\d+)?)[\s-]*(?:km|kms|kilometre|kilometres|kilometer|kilometers)\b/);
+  if (km) return parseFloat(km[1]);
   return null;
 }
 
@@ -73,7 +98,10 @@ export function mockParseDriveRequest(req: ParseDriveRequest): DriveQuery {
       : "any";
 
   const targetMinutes = extractMinutes(text);
-  const isLoop = /\b(loop|round trip|back home|circuit)\b/.test(text) || (targetMinutes !== null && !/\bto\s+[a-z]/.test(text));
+  const targetKm = extractKm(text);
+  const isLoop =
+    /\b(loop|round trip|back home|circuit)\b/.test(text) ||
+    ((targetMinutes !== null || targetKm !== null) && !/\bto\s+[a-z]/.test(text));
   const timeOfDay: DriveQuery["time_of_day"] = /\b(sunrise|dawn)/.test(text)
     ? "sunrise"
     : /\b(night|tonight|dark)/.test(text)
@@ -83,7 +111,7 @@ export function mockParseDriveRequest(req: ParseDriveRequest): DriveQuery {
         : "any";
 
   const sceneryPriority = /\b(scenic|view|coast|sightsee)/.test(text) ? 0.85 : /\b(hard|aggressive|attack)/.test(text) ? 0.25 : 0.5;
-  const sparse = targetMinutes === null && archetypes.length === 0 && vibes.length === 0;
+  const sparse = targetMinutes === null && targetKm === null && archetypes.length === 0 && vibes.length === 0;
 
   const summaryBits: string[] = [];
   summaryBits.push(targetMinutes ? `A ${targetMinutes >= 60 ? `${Math.round(targetMinutes / 60)}-hour` : `${targetMinutes}-minute`}` : "A");
@@ -100,7 +128,11 @@ export function mockParseDriveRequest(req: ParseDriveRequest): DriveQuery {
       min_minutes: targetMinutes ? Math.max(5, Math.round(targetMinutes * 0.8)) : null,
       max_minutes: targetMinutes ? Math.round(targetMinutes * 1.25) : null,
     },
-    distance: { target_km: null, min_km: null, max_km: null },
+    distance: {
+      target_km: targetKm,
+      min_km: targetKm !== null ? Math.max(1, Math.round(targetKm * 0.8)) : null,
+      max_km: targetKm !== null ? Math.round(targetKm * 1.25) : null,
+    },
     start: { kind: "current_location", place_query: null },
     end: { kind: isLoop ? "same_as_start" : "anywhere", place_query: null },
     road_archetypes: uniq(archetypes).map((type, i) => ({ type, weight: i === 0 ? 1 : 0.6 })),

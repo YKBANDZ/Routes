@@ -19,7 +19,7 @@ Phase 1 delivered the AI parsing layer, the planner UI and the data model. Phase
 - [ ] **B1. Map shell.** `src/components/map/RouteMap.tsx` wrapping Mapbox GL JS (dynamic import,
       `ssr: false`), dark style, user-location control, GeoJSON source + line layer for a route.
 - [ ] **B2. Geocoding.** `src/lib/geo/geocode.ts` for `start.place_query` / `end.place_query` /
-      `must_include` using Mapbox Geocoding v6; cache results in memory + DB.
+      `must_include` using Mapbox Geocoding v6 with `country=GB` bias and `proximity` from the driver; cache results in memory + DB.
 - [ ] **B3. Directions wrapper.** `src/lib/geo/directions.ts`: typed call to Mapbox Directions
       (driving-traffic profile), `exclude=` built from `DriveQuery.avoid`, `annotations=` for
       distance/duration/speed, `geometries=geojson`.
