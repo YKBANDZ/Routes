@@ -54,6 +54,17 @@ The phone talks to the API on your Mac's LAN address automatically while `npm ru
 For road testing, set `EXPO_PUBLIC_API_URL` in `apps/mobile/.env.local` to a deployed API URL.
 Expo Go is not enough: background GPS needs a development build.
 
+Known build quirks on macOS:
+
+- CocoaPods on Homebrew Ruby 4 fails with "Unicode Normalization not appropriate for ASCII-8BIT"
+  unless a UTF-8 locale is set: `export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8` before `pod install`
+  or `npx expo run:ios`.
+- If `xcode-select -p` points at CommandLineTools, either run
+  `sudo xcode-select -s /Applications/Xcode-beta.app/Contents/Developer` once, or prefix commands
+  with `DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer`.
+- `apps/mobile/ios` and `android` are generated (Continuous Native Generation) and git-ignored;
+  change native settings in `app.json`, then `npx expo prebuild --clean`.
+
 Verify before merging anything:
 
 ```bash
