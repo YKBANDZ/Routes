@@ -43,6 +43,12 @@ export async function pingDb(): Promise<{ status: DbStatus; postgis: string | nu
     `;
     return { status: "ok", postgis: rows[0]?.version ?? null };
   } catch (error) {
-    return { status: "error", postgis: null, detail: error instanceof Error ? error.message : String(error) };
+    // postgres.js connection errors sometimes carry an empty message; fall back
+    // to the error code/name (e.g. ECONNREFUSED) so /api/health stays useful.
+    const detail =
+      error instanceof Error
+        ? error.message || (error as NodeJS.ErrnoException).code || error.name
+        : String(error);
+    return { status: "error", postgis: null, detail };
   }
 }

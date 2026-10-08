@@ -26,13 +26,28 @@ if (!process.env.DATABASE_URL && existsSync(envPath)) {
   }
 }
 
-const url = process.env.DATABASE_URL;
+/** Mirror of src/lib/db/normalize-url.ts: percent-encode a raw password so the URL parses. */
+function normalizeDatabaseUrl(raw) {
+  const match = raw.match(/^(postgres(?:ql)?:\/\/)([^@/]*?)(?::(.*))?@([^@]+)$/s);
+  if (!match) return raw;
+  const [, scheme, user, password = "", rest] = match;
+  let safePassword;
+  try {
+    safePassword = encodeURIComponent(decodeURIComponent(password));
+  } catch {
+    safePassword = encodeURIComponent(password);
+  }
+  return `${scheme}${user}${password ? `:${safePassword}` : ""}@${rest}`;
+}
+
+const url = process.env.DATABASE_URL ? normalizeDatabaseUrl(process.env.DATABASE_URL.trim()) : undefined;
 if (!url) {
   console.error("DATABASE_URL is not set. Start the DB (docker compose up -d) and add DATABASE_URL to apps/web/.env.local.");
   process.exit(1);
 }
 
-const sql = postgres(url, { max: 1, prepare: false });
+// The schema is idempotent, so "already exists, skipping" notices are expected noise.
+const sql = postgres(url, { max: 1, prepare: false, onnotice: () => {} });
 try {
   await sql.file(schemaPath);
   const [{ version }] = await sql`SELECT postgis_full_version() AS version`;

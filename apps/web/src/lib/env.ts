@@ -12,26 +12,53 @@
 import "server-only";
 import { z } from "zod";
 
+import { normalizeDatabaseUrl } from "@/lib/db/normalize-url";
+
 const booleanFromEnv = z
   .union([z.literal("true"), z.literal("false"), z.literal("1"), z.literal("0"), z.literal("")])
   .optional()
   .transform((v) => v === "true" || v === "1");
+
+/**
+ * `.env` files routinely contain `KEY=` with nothing after it. Treat that the
+ * same as the key being absent, so an optional setting can be left blank
+ * without failing validation.
+ */
+const optionalString = z.preprocess(
+  (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+  z.string().min(1).optional(),
+);
+
+const optionalUrl = z.preprocess(
+  (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+  z.string().url().optional(),
+);
 
 const EnvSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
 
   // --- AI ---------------------------------------------------------------
   /** Read by the Anthropic SDK itself; validated here only so we can report "unconfigured" cleanly. */
-  ANTHROPIC_API_KEY: z.string().min(1).optional(),
+  ANTHROPIC_API_KEY: optionalString,
   ROUTES_AI_MODEL: z.string().min(1).default("claude-opus-5-5"),
   ROUTES_AI_MOCK: booleanFromEnv,
 
   // --- Database ---------------------------------------------------------
-  /** postgres://user:pass@host:5432/db — local Docker or Supabase. */
-  DATABASE_URL: z.string().url().optional(),
+  /** postgres://user:pass@host:5432/db — local Docker or Supabase. Password is percent-encoded if needed. */
+  DATABASE_URL: z.preprocess(
+    (v) => (typeof v === "string" && v.trim() !== "" ? normalizeDatabaseUrl(v.trim()) : undefined),
+    z.string().url().optional(),
+  ),
+
+  // --- Supabase (auth + storage; the DB itself is reached via DATABASE_URL) ---
+  NEXT_PUBLIC_SUPABASE_URL: optionalUrl,
+  /** Publishable (anon) key: safe in browsers and the mobile app. */
+  NEXT_PUBLIC_SUPABASE_ANON_KEY: optionalString,
+  /** Secret key: server only (admin operations, webhooks). Never expose with NEXT_PUBLIC_. */
+  SUPABASE_SECRET_KEY: optionalString,
 
   // --- Maps (Phase 2) ---------------------------------------------------
-  NEXT_PUBLIC_MAPBOX_TOKEN: z.string().min(1).optional(),
+  NEXT_PUBLIC_MAPBOX_TOKEN: optionalString,
 });
 
 export type Env = z.infer<typeof EnvSchema>;
