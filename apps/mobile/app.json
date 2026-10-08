@@ -1,0 +1,45 @@
+{
+  "expo": {
+    "name": "Routes",
+    "slug": "routes",
+    "version": "0.1.0",
+    "scheme": "routes",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#0b0d10",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.routes.mobile"
+    },
+    "android": {
+      "package": "com.routes.mobile",
+      "adaptiveIcon": {
+        "backgroundColor": "#0b0d10",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-location",
+        {
+          "locationAlwaysAndWhenInUsePermission": "Routes keeps recording your drive while the screen is off so your saved route is complete.",
+          "locationWhenInUsePermission": "Routes shows your position on the map while navigating a drive.",
+          "isIosBackgroundLocationEnabled": true,
+          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": true
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}

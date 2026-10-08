@@ -16,8 +16,12 @@ Phase 1 delivered the AI parsing layer, the planner UI and the data model. Phase
 - [x] **A4. CI.** `.github/workflows/ci.yml`: verify (typecheck, lint, build) + a PostGIS service
       job that applies the schema and smoke-tests inserts and `find_candidate_routes()`.
       Still to do by hand: mark both jobs as required checks on `develop` and `main`.
-- [ ] **A5. Mobile app scaffold.** `apps/mobile` with Expo (dev-build workflow), shared package
-      wired through Metro, sign-in placeholder, health-check screen hitting `/api/health`.
+- [x] **A5. Mobile app scaffold.** `apps/mobile`: Expo SDK 57 + Expo Router, tabs (Plan / Record /
+      Explore / Status), Plan screen calling `/api/ai/parse-drive` with the shared tag definitions,
+      Status screen hitting `/api/health`, background-location permissions pre-declared so the first
+      dev build already supports the Phase 3 recorder. Verified by `expo export` (Metro resolves the
+      monorepo), `tsc`, `expo lint`, `expo-doctor`. Not yet run on a device: needs a dev build
+      (`npx expo run:ios --device`) once Xcode signing is set up.
 
 ## B. Mapbox integration
 

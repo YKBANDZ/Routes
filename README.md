@@ -42,6 +42,18 @@ No Docker? `brew install postgresql@16 postgis`, create a `routes` database and 
 `DATABASE_URL` in `apps/web/.env.local`. Later, swap `DATABASE_URL` for Supabase's pooled
 connection string; the schema is identical.
 
+Mobile app (Expo, React Native):
+
+```bash
+cd apps/mobile
+npx expo run:ios --device      # first time: builds a dev client and installs it on your plugged-in iPhone
+npx expo start                 # afterwards: JS reloads over Wi-Fi, no rebuild needed
+```
+
+The phone talks to the API on your Mac's LAN address automatically while `npm run dev` is running.
+For road testing, set `EXPO_PUBLIC_API_URL` in `apps/mobile/.env.local` to a deployed API URL.
+Expo Go is not enough: background GPS needs a development build.
+
 Verify before merging anything:
 
 ```bash
@@ -74,7 +86,10 @@ Routes/
 │   │   │   ├── client.ts          SDK singleton, model + mock-mode config
 │   │   │   └── mockParser.ts      Offline keyword stand-in (ROUTES_AI_MOCK=true)
 │   │   └── .env.example
-│   └── mobile/                    (Phase 2) Expo / React Native app: recorder + navigation
+│   └── mobile/                    Expo SDK 57 / React Native app (Expo Router, src/app routes)
+│       ├── src/app/(tabs)/        Plan · Record · Explore · Status screens
+│       ├── src/lib/api.ts         Typed client for the apps/web API (shapes from @routes/shared)
+│       └── app.json               Background-location permissions pre-declared for the recorder
 ├── packages/
 │   └── shared/                    @routes/shared — no React, Node or browser imports
 │       └── src/
