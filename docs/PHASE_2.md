@@ -30,14 +30,18 @@ Phase 1 delivered the AI parsing layer, the planner UI and the data model. Phase
       source + casing/line layers that fit the viewport to a `RouteFeature`. Shared geo types and
       helpers (`LngLat`, `RouteFeature`, `bboxOf`, `haversineM`, `lineLengthM`) in
       `packages/shared/src/geo.ts`. Rendered in the result card in place of the placeholder.
-- [ ] **B2. Geocoding.** `src/lib/geo/geocode.ts` for `start.place_query` / `end.place_query` /
-      `must_include` using Mapbox Geocoding v6 with `country=GB` bias and `proximity` from the driver; cache results in memory + DB.
-- [ ] **B3. Directions wrapper.** `src/lib/geo/directions.ts`: typed call to Mapbox Directions
-      (driving-traffic profile), `exclude=` built from `DriveQuery.avoid`, `annotations=` for
-      distance/duration/speed, `geometries=geojson`.
-- [ ] **B4. Loop generation.** For `route_shape = loop`, generate 2–3 via-points at bearing
-      offsets and a radius derived from `duration.target_minutes`; request several candidate
-      loops in parallel.
+- [x] **B2. Geocoding.** `apps/web/src/lib/geo/geocode.ts`: Mapbox Geocoding v6, `country=GB`
+      bias, `proximity` from the driver, 1-hour in-memory cache. (DB cache deferred to E1.)
+- [x] **B3. Directions wrapper.** `apps/web/src/lib/geo/directions.ts`: typed Directions v5
+      (driving profile), `exclude=` from `DriveQuery.avoid`, GeoJSON geometry, steps, speed
+      annotation, 15-minute cache.
+- [x] **B4. Loop generation.** `apps/web/src/lib/geo/loops.ts`: three via-points on an arc at
+      bearing h±40°, radius from the distance/time goal, deterministic heading spread per origin,
+      one proportional correction pass; out-and-back variant. `planRoutes.ts` orchestrates:
+      origin resolution (device or geocoded), point-to-point with must-include waypoints, loop
+      candidates ranked by fit to the driver's own unit (minutes or km). Exposed as
+      `POST /api/routes/plan`; wired into the planner via `useRoutePlanner` with a candidate
+      picker and the route drawn on the map.
 
 ## C. Curation engine (turning DriveQuery into a route)
 
@@ -51,7 +55,8 @@ Phase 1 delivered the AI parsing layer, the planner UI and the data model. Phase
 - [ ] **C4. Clarifying-question loop.** When `confidence < 0.6` or `clarifying_question` is set,
       the planner asks, appends the answer to the prompt and re-parses (multi-turn in UI only;
       the parser stays single-shot).
-- [ ] **C5. Wire `onBuildRoute`.** `DriveIntentSummary` → curate → render in `RouteMap`.
+- [x] **C5. Wire `onBuildRoute`.** Done early with B4: `DriveIntentSummary` → `/api/routes/plan`
+      → candidate picker → `RouteMap`. C3 will swap the endpoint for the scored curate call.
 
 ## D. Navigation & Active Drive Mode
 

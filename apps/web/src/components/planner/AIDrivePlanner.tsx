@@ -16,6 +16,7 @@ import { CircleAlert, LoaderCircle, RotateCcw, Send, X } from "lucide-react";
 import { useCallback, useEffect, useRef, type KeyboardEvent } from "react";
 
 import { useDrivePlanner } from "@/hooks/useDrivePlanner";
+import { useRoutePlanner } from "@/hooks/useRoutePlanner";
 import { cn } from "@/lib/utils/cn";
 import { DriveIntentSummary } from "./DriveIntentSummary";
 import { SmartTagBar } from "./SmartTagBar";
@@ -36,9 +37,20 @@ const LOADING_LINES: ReadonlyArray<string> = [
 ];
 
 export function AIDrivePlanner() {
-  const { state, setPrompt, toggleTag, submit, cancel, reset, canSubmit } = useDrivePlanner();
+  const { state, setPrompt, toggleTag, submit, cancel, reset: resetIntent, canSubmit } = useDrivePlanner();
+  const routing = useRoutePlanner();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const isLoading = state.status === "loading";
+
+  // Starting over clears both stages; a new parse also drops stale routes.
+  const reset = useCallback(() => {
+    routing.reset();
+    resetIntent();
+  }, [routing, resetIntent]);
+  const submitAll = useCallback(() => {
+    routing.reset();
+    return submit();
+  }, [routing, submit]);
 
   // Auto-grow the textarea with content (capped by CSS max-height).
   useEffect(() => {
@@ -52,10 +64,10 @@ export function AIDrivePlanner() {
     (event: KeyboardEvent<HTMLTextAreaElement>) => {
       if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
         event.preventDefault();
-        void submit();
+        void submitAll();
       }
     },
-    [submit],
+    [submitAll],
   );
 
   return (
@@ -75,7 +87,7 @@ export function AIDrivePlanner() {
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          void submit();
+          void submitAll();
         }}
         className="flex flex-col gap-4"
       >
@@ -232,7 +244,12 @@ export function AIDrivePlanner() {
             model={state.result.model}
             mock={state.result.mock}
             latencyMs={state.result.latencyMs}
-            // Phase 2: pass onBuildRoute to hand the query to the routing engine.
+            routeStatus={routing.status}
+            routeError={routing.error}
+            candidates={routing.candidates}
+            selectedIndex={routing.selectedIndex}
+            onSelectCandidate={routing.select}
+            onBuildRoute={routing.build}
           />
         )}
       </AnimatePresence>
