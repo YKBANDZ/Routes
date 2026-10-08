@@ -19,6 +19,8 @@
  */
 import { z } from "zod";
 
+import { DEFAULT_REGION, DEFAULT_UNITS, DISTANCE_UNITS } from "./units";
+
 /* -------------------------------------------------------------------------- */
 /*  Closed vocabularies                                                        */
 /* -------------------------------------------------------------------------- */
@@ -114,7 +116,7 @@ export const DriveQuerySchema = z.object({
 
   distance: z
     .object({
-      target_km: KilometresSchema.describe("Ideal distance in km. Convert miles to km (×1.609)."),
+      target_km: KilometresSchema.describe("Ideal distance in km. UK drivers speak in miles: convert miles to km (×1.609)."),
       min_km: KilometresSchema,
       max_km: KilometresSchema,
     })
@@ -203,8 +205,10 @@ export type DriveQuery = z.infer<typeof DriveQuerySchema>;
 export const DriveContextSchema = z.object({
   /** ISO-8601 local time, used to resolve "sunrise", "tonight", etc. */
   local_time_iso: z.string().nullable().default(null),
-  /** Driver's preferred units. Affects how numbers are echoed back. */
-  units: z.enum(["km", "mi"]).default("km"),
+  /** Driver's preferred units. Affects how numbers are read and echoed back. UK default: miles. */
+  units: z.enum(DISTANCE_UNITS).default(DEFAULT_UNITS),
+  /** ISO 3166-1 alpha-2 country for geocoding bias and road vocabulary. */
+  region: z.string().length(2).toUpperCase().default(DEFAULT_REGION),
   /** Coarse location so "the coast" resolves sensibly. Never required. */
   approx_location: z
     .object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) })
@@ -213,13 +217,21 @@ export const DriveContextSchema = z.object({
 });
 export type DriveContext = z.infer<typeof DriveContextSchema>;
 
+/** Context used when the client sends none. */
+export const DEFAULT_DRIVE_CONTEXT: DriveContext = {
+  local_time_iso: null,
+  units: DEFAULT_UNITS,
+  region: DEFAULT_REGION,
+  approx_location: null,
+};
+
 /** Body of POST /api/ai/parse-drive. */
 export const ParseDriveRequestSchema = z.object({
   /** Free-text from the input box. May be empty if tags alone were tapped. */
   prompt: z.string().trim().max(1000).default(""),
   /** Smart-tag IDs the user toggled on (see components/planner/smartTags.ts). */
   tags: z.array(z.string().max(64)).max(16).default([]),
-  context: DriveContextSchema.default({ local_time_iso: null, units: "km", approx_location: null }),
+  context: DriveContextSchema.default(DEFAULT_DRIVE_CONTEXT),
 });
 export type ParseDriveRequest = z.infer<typeof ParseDriveRequestSchema>;
 

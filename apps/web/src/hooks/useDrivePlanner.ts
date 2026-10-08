@@ -11,6 +11,8 @@
 import { useCallback, useEffect, useReducer, useRef } from "react";
 
 import {
+  DEFAULT_REGION,
+  DEFAULT_UNITS,
   SINGLE_SELECT_GROUPS,
   getSmartTag,
   type DriveQuery,
@@ -169,7 +171,8 @@ export function useDrivePlanner(): UseDrivePlanner {
           tags: state.selectedTagIds,
           context: {
             local_time_iso: new Date().toISOString(),
-            units: "km",
+            units: DEFAULT_UNITS, // Phase 2: read from the signed-in user's profile.
+            region: DEFAULT_REGION,
             approx_location: null, // Phase 2: wire in geolocation with consent.
           },
         }),

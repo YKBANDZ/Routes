@@ -75,7 +75,7 @@ POST /api/ai/parse-drive
   "tags": ["dur-60", "road-coastal", "vibe-twisties"],   // smart-tag IDs
   "context": {
     "local_time_iso": "2026-10-08T06:40:00.000Z",        // resolves "sunrise", "tonight"
-    "units": "km",
+    "units": "mi",                                       // UK default; "km" supported
     "approx_location": null                               // { lat, lng } once geolocation is wired
   }
 }

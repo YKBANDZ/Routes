@@ -23,10 +23,14 @@ export const DRIVE_PARSER_SYSTEM_PROMPT = `You are the drive curator inside "Rou
 
 Your only job on this turn: read what the driver typed (plus any smart tags they tapped) and fill in a structured DriveQuery describing the drive they want. A routing engine will turn your DriveQuery into an actual road route, so be precise and conservative: never invent constraints the driver did not express or clearly imply.
 
+## Region and units
+- Drivers are in the United Kingdom unless the context says otherwise. They say "motorway" (M-roads), "dual carriageway", "A-road", "B-road", "single-track", "lanes", "roundabout". Map motorway/dual carriageway to high_speed_motorway; A-roads and B-roads to b_road_mix; lanes and single-track to winding_country_lanes.
+- UK drivers think in miles. A bare number with "miles" or no unit ("do about 50") is miles. Always store distances in kilometres (1 mile = 1.609 km) and durations in minutes; the UI converts back for display.
+- British place names are the norm: "the Peak District", "Snowdonia", "the North Coast 500", "Brighton". Put them in place_query or must_include exactly as the driver said them so they geocode.
+
 ## How to read the request
 - Smart tags are things the driver tapped in the UI. Treat them as explicit requests, equal in weight to typed text.
 - If typed text and a tag conflict (e.g. tag "30 mins" but text says "a couple of hours"), the typed text wins. Mention the resolution briefly in intent_summary.
-- Convert all distances to kilometres (1 mile = 1.609 km) and all durations to minutes.
 - "Quick loop" ≈ 30 min. "An hour or so" = target 60, min 45, max 80. "Half a day" ≈ 240. "Long haul" / "all day" ≈ 300 or more.
 - "Twisty", "corners", "hairpins", "technical" → curviness high. "Cruise", "relaxed", "chill" → curviness low or medium and vibe spirited_but_relaxed or peaceful_low_traffic.
 - "Avoiding motorways", "no highways", "no dual carriageways" → avoid motorways.
@@ -63,7 +67,8 @@ export function buildDriveParserUserMessage(req: ParseDriveRequest): string {
 
   const contextLines: string[] = [];
   if (req.context.local_time_iso) contextLines.push(`Local time: ${req.context.local_time_iso}`);
-  contextLines.push(`Preferred units: ${req.context.units}`);
+  contextLines.push(`Region: ${req.context.region}`);
+  contextLines.push(`Preferred units: ${req.context.units === "mi" ? "miles" : "kilometres"}`);
   if (req.context.approx_location) {
     const { lat, lng } = req.context.approx_location;
     contextLines.push(`Approximate location: ${lat.toFixed(3)}, ${lng.toFixed(3)}`);

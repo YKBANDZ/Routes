@@ -10,7 +10,8 @@
 import { motion } from "framer-motion";
 import { Ban, Clock, CircleHelp, Gauge, Map as MapIcon, Milestone, Route, Sparkles } from "lucide-react";
 
-import type { DriveQuery } from "@routes/shared";
+import { DEFAULT_UNITS, formatDistance, formatMinutes, type DistanceUnit, type DriveQuery } from "@routes/shared";
+
 import { cn } from "@/lib/utils/cn";
 
 export interface DriveIntentSummaryProps {
@@ -18,6 +19,8 @@ export interface DriveIntentSummaryProps {
   model: string;
   mock: boolean;
   latencyMs: number;
+  /** Display units. Defaults to the launch-region default (miles). */
+  units?: DistanceUnit;
   /** Phase 2 hook: generate the real route. Omit to render the button disabled. */
   onBuildRoute?: (query: DriveQuery) => void;
 }
@@ -25,13 +28,6 @@ export interface DriveIntentSummaryProps {
 /** "winding_country_lanes" → "winding country lanes" */
 function humanise(value: string): string {
   return value.replace(/_/g, " ");
-}
-
-function formatMinutes(minutes: number): string {
-  if (minutes < 60) return `${minutes} min`;
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  return m === 0 ? `${h} h` : `${h} h ${m} min`;
 }
 
 function Stat({ icon: Icon, label, value }: { icon: typeof Clock; label: string; value: string }) {
@@ -70,7 +66,14 @@ function ChipRow({ title, items, tone }: { title: string; items: string[]; tone:
   );
 }
 
-export function DriveIntentSummary({ query, model, mock, latencyMs, onBuildRoute }: DriveIntentSummaryProps) {
+export function DriveIntentSummary({
+  query,
+  model,
+  mock,
+  latencyMs,
+  units = DEFAULT_UNITS,
+  onBuildRoute,
+}: DriveIntentSummaryProps) {
   const { duration, distance } = query;
 
   const durationText =
@@ -80,11 +83,12 @@ export function DriveIntentSummary({ query, model, mock, latencyMs, onBuildRoute
         ? `${duration.min_minutes !== null ? formatMinutes(duration.min_minutes) : "?"} – ${duration.max_minutes !== null ? formatMinutes(duration.max_minutes) : "?"}`
         : "Flexible";
 
+  // DriveQuery stores km; show the driver's units.
   const distanceText =
     distance.target_km !== null
-      ? `${Math.round(distance.target_km)} km`
+      ? formatDistance(distance.target_km, units)
       : distance.min_km !== null || distance.max_km !== null
-        ? `${distance.min_km ?? "?"} – ${distance.max_km ?? "?"} km`
+        ? `${distance.min_km !== null ? formatDistance(distance.min_km, units) : "?"} – ${distance.max_km !== null ? formatDistance(distance.max_km, units) : "?"}`
         : "Flexible";
 
   const startText = query.start.kind === "named_place" && query.start.place_query ? query.start.place_query : "Where you are";
