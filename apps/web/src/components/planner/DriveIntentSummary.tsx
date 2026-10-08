@@ -10,16 +10,19 @@
 import { motion } from "framer-motion";
 import { Ban, Clock, CircleHelp, Gauge, Milestone, Route, Sparkles } from "lucide-react";
 
+import { LoaderCircle } from "lucide-react";
+
 import {
   DEFAULT_UNITS,
   formatDistance,
   formatMinutes,
   type DistanceUnit,
   type DriveQuery,
-  type RouteFeature,
+  type RouteCandidate,
 } from "@routes/shared";
 
 import { RouteMap } from "@/components/map/RouteMap";
+import type { RoutePlannerError, RoutePlannerStatus } from "@/hooks/useRoutePlanner";
 import { cn } from "@/lib/utils/cn";
 
 export interface DriveIntentSummaryProps {
@@ -29,15 +32,25 @@ export interface DriveIntentSummaryProps {
   latencyMs: number;
   /** Display units. Defaults to the launch-region default (miles). */
   units?: DistanceUnit;
-  /** The curated route to draw on the map, once the routing engine has produced one. */
-  route?: RouteFeature | null;
-  /** Phase 2 hook: generate the real route. Omit to render the button disabled. */
+  /** Routing-stage state from useRoutePlanner. */
+  routeStatus?: RoutePlannerStatus;
+  routeError?: RoutePlannerError | null;
+  candidates?: RouteCandidate[];
+  selectedIndex?: number;
+  onSelectCandidate?: (index: number) => void;
+  /** Kicks off geolocation + /api/routes/plan. Omit to render the button disabled. */
   onBuildRoute?: (query: DriveQuery) => void;
 }
 
 /** "winding_country_lanes" → "winding country lanes" */
 function humanise(value: string): string {
   return value.replace(/_/g, " ");
+}
+
+/** 0 → "north", 45 → "north-east", … */
+function compassLabel(deg: number): string {
+  const names = ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"];
+  return names[Math.round((((deg % 360) + 360) % 360) / 45) % 8];
 }
 
 function Stat({ icon: Icon, label, value }: { icon: typeof Clock; label: string; value: string }) {
@@ -82,10 +95,17 @@ export function DriveIntentSummary({
   mock,
   latencyMs,
   units = DEFAULT_UNITS,
-  route = null,
+  routeStatus = "idle",
+  routeError = null,
+  candidates = [],
+  selectedIndex = 0,
+  onSelectCandidate,
   onBuildRoute,
 }: DriveIntentSummaryProps) {
   const { duration, distance } = query;
+  const selected = candidates[selectedIndex] ?? null;
+  const route = selected?.feature ?? null;
+  const isRouting = routeStatus === "locating" || routeStatus === "routing";
 
   const durationText =
     duration.target_minutes !== null
@@ -178,27 +198,72 @@ export function DriveIntentSummary({
         </div>
       </div>
 
-      {/* Map: shows the driver's area now, the curated route once built ---- */}
+      {/* Map: the driver's area until a route is built, then the selected candidate */}
       <RouteMap route={route} className="h-56 sm:h-72" />
-      {!route && (
-        <p className="-mt-2 text-xs text-zinc-500">
-          Your route will appear here once the curation engine lands (Phase 2, section C).
-        </p>
+
+      {/* Candidate picker ------------------------------------------------- */}
+      {candidates.length > 0 && (
+        <div className="flex flex-col gap-2" aria-label="Route options">
+          <div className="text-[11px] uppercase tracking-wider text-zinc-500">
+            {candidates.length === 1 ? "Your route" : `${candidates.length} options · tap to compare`}
+          </div>
+          <div className="grid gap-2 sm:grid-cols-3">
+            {candidates.map((c, i) => (
+              <button
+                key={c.feature.properties.id}
+                type="button"
+                aria-pressed={i === selectedIndex}
+                onClick={() => onSelectCandidate?.(i)}
+                className={cn(
+                  "rounded-xl border px-3 py-2 text-left transition-colors",
+                  i === selectedIndex
+                    ? "border-amber-400/70 bg-amber-400/10"
+                    : "border-zinc-800 bg-zinc-900/50 hover:border-zinc-600",
+                )}
+              >
+                <div className="text-sm text-zinc-100">
+                  {formatDistance(c.feature.properties.distance_m / 1000, units)} ·{" "}
+                  {formatMinutes(Math.round(c.feature.properties.duration_s / 60))}
+                </div>
+                <div className="text-[11px] text-zinc-500">
+                  {c.heading_deg !== null ? `Heads ${compassLabel(c.heading_deg)}` : c.feature.properties.title} · fit{" "}
+                  {Math.round(c.fit_score * 100)}%
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {routeStatus === "error" && routeError && (
+        <div role="alert" className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2.5 text-sm text-rose-100">
+          {routeError.message}
+        </div>
       )}
 
       <button
         type="button"
-        disabled={!onBuildRoute}
+        disabled={!onBuildRoute || isRouting}
         onClick={() => onBuildRoute?.(query)}
         className={cn(
           "flex h-12 w-full items-center justify-center gap-2 rounded-xl text-sm font-semibold transition-colors",
-          onBuildRoute
+          onBuildRoute && !isRouting
             ? "bg-amber-400 text-zinc-950 hover:bg-amber-300"
             : "cursor-not-allowed bg-zinc-800 text-zinc-500",
         )}
       >
-        <Route className="size-4" aria-hidden="true" />
-        {onBuildRoute ? "Build my route" : "Build my route (coming in Phase 2)"}
+        {isRouting ? (
+          <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+        ) : (
+          <Route className="size-4" aria-hidden="true" />
+        )}
+        {routeStatus === "locating"
+          ? "Finding where you are…"
+          : routeStatus === "routing"
+            ? "Plotting roads…"
+            : candidates.length > 0
+              ? "Try different roads"
+              : "Build my route"}
       </button>
 
       {/* Debug footer ----------------------------------------------------- */}
