@@ -76,6 +76,8 @@ Nothing mid-flight. `develop` is clean at the merge of PR #11.
 
 ## Known issues
 
+Everything a session could not fix is logged with its reason in `docs/ISSUES.md`. Summary:
+
 - City-centre origins with a short time budget: "an hour from Brighton" now yields a loop
   that leaves town (28 km / 68 min, heading north-west) instead of 12 mi on the seafront,
   but Mapbox's typical-speed model charges ~17 min each way to clear Brighton, so an hour
@@ -92,10 +94,9 @@ Nothing mid-flight. `develop` is clean at the merge of PR #11.
   mountain archetypes lean on the minor-road mix.
 - The Claude Code iOS Simulator panel cannot attach because the Xcode beta bundle has no
   Simulator.app. Headless simctl screenshots work.
-- The Claude desktop app's preview tool reads `.claude/launch.json` of the session's primary
-  folder; when Routes is opened as an *additional* folder, a `routes-web` entry
-  (`npm --prefix /Users/e1/Documents/Routes run dev`, port 3000) must exist in that folder's
-  launch.json. The entry in this repo works when Routes is the primary folder.
+- Open Claude Code sessions in `/Users/e1/Documents/Routes` as the primary folder: the desktop
+  app's preview server and PR binding only work from the primary folder's `.claude/launch.json`
+  and origin remote.
 
 ## Open questions for the user
 

@@ -14,7 +14,9 @@ the living state of the project is in `docs/STATUS.md`.
 
 1. Update `docs/STATUS.md`: done / in progress / next / known issues / open questions.
 2. Tick items in `docs/PHASE_2.md` (or the current phase file).
-3. Commit docs on a `docs/*` branch, open a PR into `develop`, merge when CI is green.
+3. Append anything you could not fix (service limits, decisions only the user can make, tools
+   that fail on this Mac) to `docs/ISSUES.md`; move entries to Resolved when they are.
+4. Commit docs on a `docs/*` branch, open a PR into `develop`, merge when CI is green.
 
 ## Git workflow (non-negotiable)
 
