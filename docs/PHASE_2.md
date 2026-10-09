@@ -45,9 +45,17 @@ Phase 1 delivered the AI parsing layer, the planner UI and the data model. Phase
 
 ## C. Curation engine (turning DriveQuery into a route)
 
-- [ ] **C1. Candidate scoring.** `src/lib/curation/score.ts`: sinuosity (curviness), road-class
-      share (archetype weights), urban share (avoid city centres), traffic ratio, elevation
-      variance (scenery). Pure functions + unit tests with fixture GeoJSON.
+- [x] **C1. Candidate scoring.** `src/lib/curation/score.ts`: `measureRoute` (bearing-change
+      density + windowed sinuosity → curviness, measured on open road only with junctions and
+      roundabouts dropped; road-class share from Mapbox Streets classes; built-up share from
+      20/30 mph limits; speed bands; scenery proxy with an elevation hook) and `scoreRoute`
+      (fit / curviness / roads / urban / flow / scenery, weights from the DriveQuery). Directions
+      now requests `distance,duration,speed,maxspeed` annotations and road classes, parsed by the
+      pure `directions-parse.ts`. 56 `node:test` tests on recorded Mapbox fixtures (`npm test`).
+      Loops from built-up origins: via-points limited to 2.5 km snapping (sea headings fail
+      instead of landing on the seafront), the arc is pushed beyond the town corridor, size
+      correction scales only the open-road part, every routed loop is scored and the best per
+      heading is offered. (PR #11)
 - [ ] **C2. Community-first lookup.** Call `find_candidate_routes()` before Mapbox; merge both
       candidate pools and rank with C1.
 - [ ] **C3. `/api/routes/curate`.** Takes a `DriveQuery`, returns top-3 routes as GeoJSON +

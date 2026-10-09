@@ -4,6 +4,7 @@
  */
 import { z } from "zod";
 
+import type { RouteScore } from "./curation";
 import { DriveQuerySchema } from "./drive-query";
 import type { LngLat, RouteFeature } from "./geo";
 
@@ -25,17 +26,19 @@ export const PlanRoutesRequestSchema = z.object({
 });
 export type PlanRoutesRequest = z.infer<typeof PlanRoutesRequestSchema>;
 
-/** One scored candidate. Score fields are filled in by the curation engine (section C). */
+/** One scored candidate, ranked by `score.total`. */
 export interface RouteCandidate {
   feature: RouteFeature;
   /** Where the route begins (geocoded or the device origin). */
   origin: LngLat;
   /** Human label for the origin, e.g. "Brighton Marina" or "Your location". */
   origin_label: string;
-  /** 0..1 — how well the length matches the requested duration/distance. */
+  /** 0..1 — how well the length matches the requested duration/distance. Also `score.components.fit`. */
   fit_score: number;
   /** Which loop heading (degrees) produced it; useful for "try another". */
   heading_deg: number | null;
+  /** The curation scorer's verdict (C1): metrics plus per-component scores. */
+  score: RouteScore;
 }
 
 export type PlanRoutesErrorCode =
