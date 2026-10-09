@@ -1,11 +1,15 @@
 /**
  * planRoutes — turns a DriveQuery into concrete candidate routes.
  *
- * Section B of Phase 2: resolve the origin (device location or geocoded
- * place), generate loop or point-to-point candidates, fetch each from Mapbox
- * Directions with the right exclusions, and rank by how well the length fits
- * the request. Section C replaces `fit_score`-only ranking with the full
- * curviness / road-type / scenery scorer and the community-route lookup.
+ * Resolve the origin (device location or geocoded place), generate loop or
+ * point-to-point candidates, fetch each from Mapbox Directions with the
+ * right exclusions, measure and score each one (C1) and rank by the score.
+ *
+ * Built-up origins: the first loop from a town centre tells us how far the
+ * route has to drive before it is clear of 20/30 mph streets. Later loops
+ * push their via-points that far out, and the size correction only scales
+ * the open-country part, so a city-centre start no longer collapses into a
+ * short, slow tour of the suburbs. C2 adds the community-route pool.
  *
  * Never throws for expected failures; returns the typed PlanRoutesResponse.
  */
@@ -20,15 +24,38 @@ import {
   type PlanRoutesResponse,
   type RouteCandidate,
   type RouteFeature,
+  type RouteMetrics,
 } from "@routes/shared";
+
+import { measureRoute, scoreRoute } from "@/lib/curation/score";
 
 import { excludesFor, getDirections, type DirectionsRoute } from "./directions";
 import { geocodePlace } from "./geocode";
-import { candidateHeadings, loopViaPoints, outAndBackPoint, radiusForLoopKm, targetDistanceKm } from "./loops";
+import {
+  candidateHeadings,
+  correctedRadius,
+  loopViaPoints,
+  outAndBackPoint,
+  radiusForLoopKm,
+  targetDistanceKm,
+} from "./loops";
 import { MapboxError } from "./mapbox";
 
-/** How many loop headings to try before giving up. Each costs one Directions call. */
-const MAX_LOOP_ATTEMPTS = 6;
+/** Loop headings to try (all eight compass points: coastal origins lose up to half of them to the sea). */
+const MAX_LOOP_ATTEMPTS = 8;
+/** Hard cap on Directions calls per request, whatever the headings do. */
+const MAX_DIRECTIONS_CALLS = 14;
+/** Size-correction retries per heading. */
+const MAX_CORRECTION_PASSES = 2;
+/** A built-up stretch shorter than this at the origin is not worth routing around. */
+const MIN_ESCAPE_KM = 1.5;
+/**
+ * How far a loop via-point may be snapped to a road. On UK land there is
+ * nearly always a road within this; a via-point further out is in the sea
+ * (or a reservoir, or a firing range) and that heading should fail rather
+ * than be dragged onto the coast road.
+ */
+const VIA_SNAP_M = 2500;
 
 function fail(code: PlanRoutesErrorCode, message: string): PlanRoutesResponse {
   return { ok: false, error: { code, message } };
@@ -52,6 +79,12 @@ interface Goal {
   min: number;
   max: number;
   measure: (route: DirectionsRoute) => number;
+  /**
+   * The part of a route that does not shrink with the loop, in the goal's
+   * unit: the drive out of town and back in. Villages on the open-road part
+   * scale with the arc, so they are not counted here.
+   */
+  fixedPart: (metrics: RouteMetrics) => number;
 }
 
 function goalFor(query: DriveQuery): Goal {
@@ -59,7 +92,14 @@ function goalFor(query: DriveQuery): Goal {
   const spokeInDistance = distance.target_km !== null || distance.min_km !== null || distance.max_km !== null;
   if (spokeInDistance) {
     const { target, min, max } = targetDistanceKm({ ...duration, ...distance });
-    return { unit: "km", target, min, max, measure: (r) => r.distance_m / 1000 };
+    return {
+      unit: "km",
+      target,
+      min,
+      max,
+      measure: (r) => r.distance_m / 1000,
+      fixedPart: (m) => m.urban_escape_km + m.urban_return_km,
+    };
   }
   const target = duration.target_minutes ?? 60;
   return {
@@ -68,6 +108,7 @@ function goalFor(query: DriveQuery): Goal {
     min: duration.min_minutes ?? target * 0.75,
     max: duration.max_minutes ?? target * 1.3,
     measure: (r) => r.duration_s / 60,
+    fixedPart: (m) => m.urban_escape_min + m.urban_return_min,
   };
 }
 
@@ -96,6 +137,15 @@ async function resolveOrigin(query: DriveQuery, origin: LngLat | null): Promise<
   return { point: origin, label: "Your location" };
 }
 
+interface Measured {
+  route: DirectionsRoute;
+  metrics: RouteMetrics;
+}
+
+function measured(route: DirectionsRoute): Measured {
+  return { route, metrics: measureRoute(route) };
+}
+
 export async function planRoutes(req: PlanRoutesRequest): Promise<PlanRoutesResponse> {
   const startedAt = Date.now();
   let directionsCalls = 0;
@@ -110,6 +160,18 @@ export async function planRoutes(req: PlanRoutesRequest): Promise<PlanRoutesResp
     const goal = goalFor(query);
     // Loop geometry is still sized by distance; convert a time goal via the assumed speed.
     const { target: targetKm } = targetDistanceKm({ ...query.duration, ...query.distance });
+
+    const candidate = (id: string, title: string, m: Measured, heading: number | null): RouteCandidate => {
+      const fit = fitScore(goal.measure(m.route), goal.target, goal.min, goal.max);
+      return {
+        feature: toFeature(id, title, m.route),
+        origin,
+        origin_label: resolved.label,
+        fit_score: fit,
+        heading_deg: heading,
+        score: scoreRoute(query, m.metrics, fit),
+      };
+    };
 
     // --- Point-to-point: a named destination ---------------------------------
     if (query.end.kind === "named_place" && query.end.place_query) {
@@ -129,66 +191,93 @@ export async function planRoutes(req: PlanRoutesRequest): Promise<PlanRoutesResp
 
       return {
         ok: true,
-        candidates: [
-          {
-            feature: toFeature("p2p-0", `${resolved.label} → ${dest.name}`, route),
-            origin,
-            origin_label: resolved.label,
-            fit_score: fitScore(goal.measure(route), goal.target, goal.min, goal.max),
-            heading_deg: null,
-          },
-        ],
+        candidates: [candidate("p2p-0", `${resolved.label} → ${dest.name}`, measured(route), null)],
         meta: { latency_ms: Date.now() - startedAt, directions_calls: directionsCalls },
       };
     }
 
     // --- Loops / out-and-back from the origin ---------------------------------
     const wantsOutAndBack = query.route_shape === "out_and_back";
-    const candidates: RouteCandidate[] = [];
-    let radiusKm = radiusForLoopKm(targetKm);
+    /** Every loop Mapbox returned, whatever its size: the score picks among them. */
+    const pool: Array<{ heading: number; m: Measured }> = [];
+    const headingsRouted = new Set<number>();
+    let offsetKm = 0;
+    let radiusKm = radiusForLoopKm(targetKm, offsetKm);
+    let escapeChecked = wantsOutAndBack;
+    const loopOptions = { exclude, snapRadiusM: VIA_SNAP_M };
+
+    const loopCoords = (heading: number, r: number, o: number): LngLat[] =>
+      wantsOutAndBack ? [origin, outAndBackPoint(origin, heading, targetKm), origin] : [origin, ...loopViaPoints(origin, heading, r, o), origin];
+
+    /** Keep a routed loop unless it is degenerate (Directions occasionally doubles back on itself). */
+    const keep = (heading: number, m: Measured) => {
+      if (lineLengthM(m.route.geometry.coordinates) < 1000) return;
+      pool.push({ heading, m });
+      headingsRouted.add(heading);
+    };
 
     for (const heading of candidateHeadings(origin, MAX_LOOP_ATTEMPTS)) {
-      if (candidates.length >= req.limit) break;
-
-      const coords: LngLat[] = wantsOutAndBack
-        ? [origin, outAndBackPoint(origin, heading, targetKm), origin]
-        : [origin, ...loopViaPoints(origin, heading, radiusKm), origin];
+      if (headingsRouted.size >= req.limit || directionsCalls >= MAX_DIRECTIONS_CALLS) break;
 
       directionsCalls += 1;
-      let route = await getDirections(coords, { exclude });
-      if (!route) continue; // via-point in the sea or an excluded-only area; try another heading
+      const first = await getDirections(loopCoords(heading, radiusKm, offsetKm), loopOptions);
+      if (!first) continue; // via-point in the sea or an excluded-only area; try another heading
+      let best = measured(first);
+      keep(heading, best);
 
-      // One correction pass: if the loop came out far off the goal (in the
-      // driver's own unit), rescale the radius proportionally and retry once.
-      const measured = goal.measure(route);
-      if (!wantsOutAndBack && (measured < goal.min || measured > goal.max)) {
-        const corrected = radiusKm * (goal.target / measured);
-        directionsCalls += 1;
-        const retry = await getDirections([origin, ...loopViaPoints(origin, heading, corrected), origin], { exclude });
-        if (retry && Math.abs(goal.measure(retry) - goal.target) < Math.abs(measured - goal.target)) {
-          route = retry;
-          radiusKm = corrected; // later headings start from the better guess
+      // Built-up origin: once, from the first loop that routes, learn how far
+      // town extends and push every arc beyond it. The shorter of the two
+      // corridors is the real depth of town: a leg that runs along a coastal
+      // conurbation says nothing about the way out inland.
+      if (!escapeChecked) {
+        escapeChecked = true;
+        const escape = Math.min(Math.min(best.metrics.urban_escape_km, best.metrics.urban_return_km), targetKm / 4);
+        if (escape >= MIN_ESCAPE_KM) {
+          offsetKm = escape;
+          radiusKm = radiusForLoopKm(targetKm, offsetKm);
+          directionsCalls += 1;
+          const pushed = await getDirections(loopCoords(heading, radiusKm, offsetKm), loopOptions);
+          if (pushed) {
+            best = measured(pushed);
+            keep(heading, best);
+          }
         }
       }
 
-      // Sanity: Directions occasionally returns a degenerate loop that doubles back; skip very short ones.
-      if (lineLengthM(route.geometry.coordinates) < 1000) continue;
-
-      const finalKm = route.distance_m / 1000;
-      candidates.push({
-        feature: toFeature(`loop-${heading}`, `${Math.round(finalKm)} km loop from ${resolved.label}`, route),
-        origin,
-        origin_label: resolved.label,
-        fit_score: fitScore(goal.measure(route), goal.target, goal.min, goal.max),
-        heading_deg: heading,
-      });
+      // Correction passes: while the loop is outside the goal bounds (in the
+      // driver's own unit), rescale the open-country part of the arc and retry.
+      // Mapbox durations are not linear in the radius, so allow a second pass
+      // when the first one lands outside the bounds too.
+      for (let pass = 0; pass < MAX_CORRECTION_PASSES && !wantsOutAndBack; pass += 1) {
+        const value = goal.measure(best.route);
+        if (value >= goal.min && value <= goal.max) break;
+        if (directionsCalls >= MAX_DIRECTIONS_CALLS) break;
+        const corrected = correctedRadius(radiusKm, goal.target, value, goal.fixedPart(best.metrics));
+        if (Math.abs(corrected - radiusKm) / radiusKm <= 0.05) break;
+        directionsCalls += 1;
+        const retry = await getDirections(loopCoords(heading, corrected, offsetKm), loopOptions);
+        if (!retry) break;
+        const attempt = measured(retry);
+        keep(heading, attempt);
+        if (Math.abs(goal.measure(retry) - goal.target) >= Math.abs(value - goal.target)) break;
+        best = attempt;
+        radiusKm = corrected; // later headings start from the better guess
+      }
     }
 
-    if (candidates.length === 0) {
+    if (pool.length === 0) {
       return fail("no_route", "Couldn't build a loop from here with those constraints. Try a longer drive or fewer exclusions.");
     }
 
-    candidates.sort((a, b) => b.fit_score - a.fit_score);
+    // Score every loop we paid for; offer the best one per heading so the
+    // options differ in direction, not just in size.
+    const bestByHeading = new Map<number, RouteCandidate>();
+    for (const { heading, m } of pool) {
+      const c = candidate(`loop-${heading}`, `${Math.round(m.route.distance_m / 1000)} km loop from ${resolved.label}`, m, heading);
+      const current = bestByHeading.get(heading);
+      if (!current || c.score.total > current.score.total) bestByHeading.set(heading, c);
+    }
+    const candidates = [...bestByHeading.values()].sort((a, b) => b.score.total - a.score.total);
     return {
       ok: true,
       candidates: candidates.slice(0, req.limit),

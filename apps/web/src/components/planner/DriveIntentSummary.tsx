@@ -18,7 +18,10 @@ import {
   formatMinutes,
   type DistanceUnit,
   type DriveQuery,
+  type RoadClass,
   type RouteCandidate,
+  type RouteMetrics,
+  type RouteScore,
 } from "@routes/shared";
 
 import { RouteMap } from "@/components/map/RouteMap";
@@ -51,6 +54,34 @@ function humanise(value: string): string {
 function compassLabel(deg: number): string {
   const names = ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"];
   return names[Math.round((((deg % 360) + 360) % 360) / 45) % 8];
+}
+
+/** The road class carrying most of the route, in UK driver's terms. */
+function roadMixLabel(metrics: RouteMetrics): string {
+  const labels: Record<RoadClass, string> = {
+    motorway: "motorway",
+    trunk: "A-roads",
+    primary: "A-roads",
+    secondary: "B-roads",
+    tertiary: "lanes",
+    street: "streets",
+    service: "streets",
+    track: "tracks",
+    ferry: "ferry",
+    unknown: "mixed roads",
+  };
+  const merged: Partial<Record<string, number>> = {};
+  for (const [cls, share] of Object.entries(metrics.road_class_share) as Array<[RoadClass, number]>) {
+    merged[labels[cls]] = (merged[labels[cls]] ?? 0) + share;
+  }
+  const [top] = Object.entries(merged).sort((a, b) => (b[1] ?? 0) - (a[1] ?? 0))[0] ?? ["mixed roads"];
+  return top;
+}
+
+/** "twisty 76% · open road 74% · mostly A-roads" */
+function scoreLine(score: RouteScore): string {
+  const m = score.metrics;
+  return `twisty ${Math.round(m.curviness * 100)}% · open road ${Math.round((1 - m.urban_share) * 100)}% · mostly ${roadMixLabel(m)}`;
 }
 
 function Stat({ icon: Icon, label, value }: { icon: typeof Clock; label: string; value: string }) {
@@ -226,9 +257,10 @@ export function DriveIntentSummary({
                   {formatMinutes(Math.round(c.feature.properties.duration_s / 60))}
                 </div>
                 <div className="text-[11px] text-zinc-500">
-                  {c.heading_deg !== null ? `Heads ${compassLabel(c.heading_deg)}` : c.feature.properties.title} · fit{" "}
-                  {Math.round(c.fit_score * 100)}%
+                  {c.heading_deg !== null ? `Heads ${compassLabel(c.heading_deg)}` : c.feature.properties.title} · match{" "}
+                  {Math.round(c.score.total * 100)}% · fit {Math.round(c.fit_score * 100)}%
                 </div>
+                <div className="mt-0.5 text-[11px] text-zinc-400">{scoreLine(c.score)}</div>
               </button>
             ))}
           </div>

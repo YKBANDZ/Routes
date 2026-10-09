@@ -4,6 +4,7 @@
  * Consumed as TypeScript source by Next.js (via `transpilePackages`) and by
  * Expo/Metro, so nothing in here may import React, Node, or browser APIs.
  */
+export * from "./curation";
 export * from "./drive-query";
 export * from "./geo";
 export * from "./routes";

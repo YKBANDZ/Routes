@@ -28,8 +28,12 @@ the living state of the project is in `docs/STATUS.md`.
 ## Verification before any PR
 
 ```bash
-npm run verify      # typecheck + lint + build across all workspaces
+npm run verify      # typecheck + lint + unit tests + build across all workspaces
+npm test            # just the unit tests (node:test via tsx, apps/web/src/**/*.test.ts)
 ```
+
+Unit tests cover pure modules only (scorer, loop geometry, Directions parsing) and run
+against recorded Mapbox responses in `apps/web/src/lib/curation/__fixtures__/`.
 
 For UI changes, also drive the dev server in the browser (`npm run dev`, port 3000) and
 exercise the real flow. For mobile, `npx expo export --platform ios` proves the bundle; a
