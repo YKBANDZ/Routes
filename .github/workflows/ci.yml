@@ -67,3 +67,22 @@ jobs:
           SELECT count(*) AS candidates
           FROM find_candidate_routes(ST_SetSRID(ST_MakePoint(-0.15, 50.82), 4326), 2000);
           SQL
+      - name: Seed community routes
+        run: npm run db:seed && npm run db:seed # second run must be a no-op
+      - name: Community lookup (the planner's query, C2)
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          -- Mirrors apps/web/src/lib/db/routes.ts: a loop starting within 8 km of Ditchling,
+          -- 20–70 km long, returned with GeoJSON path and start distance.
+          SELECT r.title, round(r.distance_m) AS metres, r.is_loop,
+                 jsonb_array_length((ST_AsGeoJSON(r.path)::jsonb)->'coordinates') AS points,
+                 round(ST_Distance(r.start_point::geography,
+                                   ST_SetSRID(ST_MakePoint(-0.1144, 50.9216), 4326)::geography)) AS start_distance_m
+          FROM find_candidate_routes(ST_SetSRID(ST_MakePoint(-0.1144, 50.9216), 4326), 8000, 20000, 70000, NULL, true, 10) r;
+          DO $$
+          BEGIN
+            IF (SELECT count(*) FROM find_candidate_routes(ST_SetSRID(ST_MakePoint(-0.1144, 50.9216), 4326), 8000, 20000, 70000, NULL, true, 10)) < 1 THEN
+              RAISE EXCEPTION 'expected the seeded Ditchling loop to be found';
+            END IF;
+          END $$;
+          SQL

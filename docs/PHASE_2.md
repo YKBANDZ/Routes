@@ -56,8 +56,15 @@ Phase 1 delivered the AI parsing layer, the planner UI and the data model. Phase
       instead of landing on the seafront), the arc is pushed beyond the town corridor, size
       correction scales only the open-road part, every routed loop is scored and the best per
       heading is offered. (PR #11)
-- [ ] **C2. Community-first lookup.** Call `find_candidate_routes()` before Mapbox; merge both
-      candidate pools and rank with C1.
+- [x] **C2. Community-first lookup.** `lib/db/routes.ts` wraps `find_candidate_routes()` (public
+      routes starting within 8 km, loosely bounded by the requested length, loops only when asked)
+      and `lib/curation/community.ts` reshapes rows for the scorer (geometry-only: road mix,
+      built-up share and flow are scored neutrally, `RouteMetrics.annotated = false`). The planner
+      queries it before Mapbox; three strong matches (fit ≥ 0.5, total ≥ 0.55) skip generation,
+      otherwise both pools compete on score. `RouteCandidate.source` / `community` drive a
+      Community badge in the picker. `npm run db:seed` inserts three fixture routes; CI seeds and
+      runs the planner's query against PostGIS. Not yet exercised against Supabase from the dev Mac
+      (no IPv6 route, see ISSUES.md #12). (PR #13)
 - [ ] **C3. `/api/routes/curate`.** Takes a `DriveQuery`, returns top-3 routes as GeoJSON +
       scores + a one-line AI blurb per route (second, tiny Claude call with cached prompt).
 - [ ] **C4. Clarifying-question loop.** When `confidence < 0.6` or `clarifying_question` is set,

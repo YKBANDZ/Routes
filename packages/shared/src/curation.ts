@@ -60,6 +60,12 @@ export interface ElevationStats {
 
 /** Everything the scorer measures about a route, independent of the request. */
 export interface RouteMetrics {
+  /**
+   * True when per-segment annotations (speed, limit, road class) were available.
+   * False for stored community routes: curviness and length are real, but
+   * built-up share, speed bands and road mix are unknown and scored neutrally.
+   */
+  annotated: boolean;
   distance_km: number;
   duration_min: number;
   avg_speed_kmh: number;
