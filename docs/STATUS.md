@@ -4,9 +4,9 @@ Last updated: 2026-10-09. Update this file at the end of every session (see `CLA
 
 ## Where we are
 
-Phase 1 complete. Phase 2 section A (infrastructure), B (Mapbox) and C1 (the curation
-scorer) complete, plus the "Build my route" wiring. All merged into `develop` via PRs #1–#11
-with green CI. `main` still holds only the initial scaffold; promote `develop` → `main` after
+Phase 1 complete. Phase 2 section A (infrastructure), B (Mapbox), C1 (the curation
+scorer) and C2 (community-first lookup) complete, plus the "Build my route" wiring. All
+merged into `develop` via PRs #1–#13 with green CI. `main` still holds only the initial scaffold; promote `develop` → `main` after
 section C is done and a route has been driven for real.
 
 ### Working end to end today (web, `npm run dev`, http://localhost:3000)
@@ -14,10 +14,13 @@ section C is done and a route has been driven for real.
 1. Natural-language prompt + smart tags → `POST /api/ai/parse-drive` → Claude (Opus 5.5,
    structured outputs) → typed `DriveQuery`, rendered as a confirmation card. ~7–14 s.
 2. "Build my route" → browser geolocation (or a geocoded named start) →
-   `POST /api/routes/plan` → loop candidates from Mapbox Directions, each measured and
-   scored by `lib/curation/score.ts` → candidate picker ranked by `score.total`, showing
-   match %, fit %, "twisty N% · open road N% · mostly B-roads" → route drawn on the map.
-   1–5 s, 4–10 Directions calls (capped at 14).
+   `POST /api/routes/plan` → community routes from `find_candidate_routes()` (start within
+   8 km, length-bounded) scored first; if three fit well Mapbox is skipped, otherwise loop
+   candidates from Mapbox Directions join them, each measured and scored by
+   `lib/curation/score.ts` → candidate picker ranked by `score.total`, showing match %,
+   fit %, "twisty N% · open road N% · mostly B-roads", and a Community badge with upvotes
+   and start distance for stored routes → route drawn on the map. 1–5 s, 0–10 Directions
+   calls (capped at 14). `meta.community_routes` counts what the DB returned.
 3. Point-to-point with a named destination and must-include waypoints (also scored).
 4. `GET /api/health` reports ai / db / maps status (all green with current `.env.local`).
 
@@ -50,29 +53,30 @@ on a physical phone. Map, routing and the recorder are not in the mobile app yet
 |---|---|
 | Anthropic | Key set, credits added, live parse verified. |
 | Mapbox | Public token set and validated (geocoding, directions with annotations, map tiles). |
-| Supabase | Project in eu-west-1 (Ireland). PostGIS 3.3.7, full schema applied (8 tables). `DATABASE_URL` is the **direct** host (IPv6-only); the **transaction pooler** string (port 6543) is still needed before deploying to Vercel. Publishable key and secret key set. Auth providers (Google, Apple, email) **not configured yet**. |
+| Supabase | Project in eu-west-1 (Ireland). PostGIS 3.3.7, full schema applied (8 tables). `DATABASE_URL` is the **direct** host (IPv6-only) and was **unreachable from the dev Mac on 2026-10-09** (no IPv6 route on that network): health reports `db: error`, seed and community lookup untested against Supabase. An IPv4 **pooler** string (session pooler port 5432 or transaction pooler 6543) fixes both this and the Vercel deployment. Publishable key and secret key set. Auth providers (Google, Apple, email) **not configured yet**. |
 | Vercel | Not set up yet. |
 | Apple Developer / Google Play | Not set up yet. |
 
 ## In progress
 
-Nothing mid-flight. `develop` is clean at the merge of PR #11.
+Nothing mid-flight. `develop` is clean at the merge of PR #13. One loose end: once an IPv4
+`DATABASE_URL` is in `.env.local`, run `npm run db:seed` and plan "an hour from Ditchling"
+to see the first Community candidate for real (CI already proves the SQL on PostGIS).
 
 ## Next, in order (see `docs/PHASE_2.md` for detail)
 
-1. **C2 community lookup**: call `find_candidate_routes()` in Supabase before Mapbox and
-   merge both candidate pools; score them with `measureRoute` (needs the stored route's
-   geometry; annotations will be absent, the scorer degrades to geometry + steps).
-2. **C3 `/api/routes/curate`**: scored top-3 + a one-line AI blurb per route; swap the
-   planner from `/api/routes/plan` to it. Consider the `driving-traffic` profile for the
-   final candidates so the flow score sees real congestion.
-3. **C4 clarifying-question loop** in the UI when confidence < 0.6.
-4. **D navigation**: `/drive/[routeId]` full-screen map, live GPS marker, turn cues from
+1. **C3 `/api/routes/curate`**: scored top-3 + a one-line AI blurb per route (small Claude
+   call, cached prompt); swap the planner from `/api/routes/plan` to it. Consider the
+   `driving-traffic` profile for the final candidates so the flow score sees real
+   congestion, and map-matching stored community routes to recover annotations.
+2. **C4 clarifying-question loop** in the UI when confidence < 0.6.
+3. **D navigation**: `/drive/[routeId]` full-screen map, live GPS marker, turn cues from
    Directions steps (`road_ref` and `road_class` are now on every step), off-route re-routing.
-5. **E persistence + auth**: save routes (`routes` table with `ai_query` and the
+4. **E persistence + auth**: save routes (`routes` table with `ai_query` and the
    `RouteMetrics`), Supabase sign-in (Google, Apple, email), JWT verification on API
    routes, explore feed v0.
-6. Mobile parity: map + routing in the Plan tab (show `score`), then the Phase 3 recorder.
+5. Mobile parity: map + routing in the Plan tab (show `score` and the Community badge),
+   then the Phase 3 recorder.
 
 ## Known issues
 

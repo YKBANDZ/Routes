@@ -446,6 +446,7 @@ export function measureRoute(route: ScorableRoute): RouteMetrics {
   }
 
   return {
+    annotated: s !== null && s.distance_m.length > 0,
     distance_km,
     duration_min,
     avg_speed_kmh,
@@ -498,7 +499,13 @@ function affinityScore(shares: Record<RoadClass, number>, affinity: Affinity): n
   return unit(score);
 }
 
+/** True when the route carried no road-class information at all (community routes, bare geometry). */
+export function roadMixUnknown(shares: Record<RoadClass, number>): boolean {
+  return ROAD_CLASSES.every((c) => c === "unknown" || shares[c] === 0);
+}
+
 export function roadFit(query: DriveQuery, shares: Record<RoadClass, number>): number {
+  if (roadMixUnknown(shares)) return 0.5; // nothing to judge: neutral rather than zero
   const prefs = query.road_archetypes.filter((p) => p.weight > 0);
   if (prefs.length === 0) return affinityScore(shares, DEFAULT_AFFINITY);
   let weighted = 0;
@@ -549,12 +556,16 @@ export function weightsFor(query: DriveQuery): Record<ScoreComponent, number> {
 export function scoreRoute(query: DriveQuery, metrics: RouteMetrics, fitScore: number): RouteScore {
   const wantsUrban = query.road_archetypes.some((p) => p.type === "urban_streets" && p.weight >= 0.5);
   const weights = weightsFor(query);
+  // Without annotations the built-up share and speed bands are guesses from
+  // average speed alone; score them neutrally so a stored route is judged on
+  // its geometry and length, not on what we could not measure.
+  const blind = !metrics.annotated;
   const scores: Record<ScoreComponent, number> = {
     fit: unit(fitScore),
     curviness: curvinessFit(query, metrics.curviness),
     roads: roadFit(query, metrics.road_class_share),
-    urban: wantsUrban ? metrics.urban_share : 1 - metrics.urban_share,
-    flow: flowFit(metrics.speed_bands),
+    urban: blind ? 0.5 : wantsUrban ? metrics.urban_share : 1 - metrics.urban_share,
+    flow: blind ? 0.5 : flowFit(metrics.speed_bands),
     scenery: metrics.scenery,
   };
 

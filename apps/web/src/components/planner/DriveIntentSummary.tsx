@@ -8,7 +8,7 @@
  * map replaces the placeholder below it.
  */
 import { motion } from "framer-motion";
-import { Ban, Clock, CircleHelp, Gauge, Milestone, Route, Sparkles } from "lucide-react";
+import { Ban, Clock, CircleHelp, Gauge, Milestone, Route, Sparkles, Users } from "lucide-react";
 
 import { LoaderCircle } from "lucide-react";
 
@@ -252,13 +252,26 @@ export function DriveIntentSummary({
                     : "border-zinc-800 bg-zinc-900/50 hover:border-zinc-600",
                 )}
               >
-                <div className="text-sm text-zinc-100">
-                  {formatDistance(c.feature.properties.distance_m / 1000, units)} ·{" "}
-                  {formatMinutes(Math.round(c.feature.properties.duration_s / 60))}
+                <div className="flex items-center gap-2 text-sm text-zinc-100">
+                  <span>
+                    {formatDistance(c.feature.properties.distance_m / 1000, units)} ·{" "}
+                    {formatMinutes(Math.round(c.feature.properties.duration_s / 60))}
+                  </span>
+                  {c.community && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-sky-400/40 bg-sky-400/10 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-sky-200">
+                      <Users className="size-3" aria-hidden="true" />
+                      Community
+                    </span>
+                  )}
                 </div>
+                {c.community && <div className="truncate text-xs text-zinc-200">{c.community.title}</div>}
                 <div className="text-[11px] text-zinc-500">
-                  {c.heading_deg !== null ? `Heads ${compassLabel(c.heading_deg)}` : c.feature.properties.title} · match{" "}
-                  {Math.round(c.score.total * 100)}% · fit {Math.round(c.fit_score * 100)}%
+                  {c.community
+                    ? `${c.community.upvote_count} upvotes · starts ${formatDistance(c.community.start_distance_m / 1000, units)} away`
+                    : c.heading_deg !== null
+                      ? `Heads ${compassLabel(c.heading_deg)}`
+                      : c.feature.properties.title}{" "}
+                  · match {Math.round(c.score.total * 100)}% · fit {Math.round(c.fit_score * 100)}%
                 </div>
                 <div className="mt-0.5 text-[11px] text-zinc-400">{scoreLine(c.score)}</div>
               </button>

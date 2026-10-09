@@ -10,7 +10,8 @@
     "typecheck": "next typegen && tsc --noEmit",
     "test": "tsx --test \"src/**/*.test.ts\"",
     "verify": "npm run typecheck && npm run lint && npm run test && npm run build",
-    "db:apply": "node scripts/db-apply.mjs"
+    "db:apply": "node scripts/db-apply.mjs",
+    "db:seed": "node scripts/seed-community.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.132.1",

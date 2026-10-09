@@ -27,7 +27,9 @@ import {
   type RouteMetrics,
 } from "@routes/shared";
 
+import { featureFromRow, scorableFromRow, type CommunityRouteRow } from "@/lib/curation/community";
 import { measureRoute, scoreRoute } from "@/lib/curation/score";
+import { findCommunityRoutes } from "@/lib/db/routes";
 
 import { excludesFor, getDirections, type DirectionsRoute } from "./directions";
 import { geocodePlace } from "./geocode";
@@ -47,6 +49,17 @@ const MAX_LOOP_ATTEMPTS = 8;
 const MAX_DIRECTIONS_CALLS = 14;
 /** Size-correction retries per heading. */
 const MAX_CORRECTION_PASSES = 2;
+/** Community routes must start within this distance of the driver. */
+const COMMUNITY_RADIUS_M = 8_000;
+/** How many community routes to pull from the database per request. */
+const COMMUNITY_LIMIT = 10;
+/**
+ * Community-first: when this many stored routes fit the request well
+ * (length fit and overall score), skip generating new ones and save the
+ * Directions calls. Otherwise both pools compete on score.
+ */
+const COMMUNITY_STRONG_FIT = 0.5;
+const COMMUNITY_STRONG_TOTAL = 0.55;
 /** A built-up stretch shorter than this at the origin is not worth routing around. */
 const MIN_ESCAPE_KM = 1.5;
 /**
@@ -78,7 +91,7 @@ interface Goal {
   target: number;
   min: number;
   max: number;
-  measure: (route: DirectionsRoute) => number;
+  measure: (route: { distance_m: number; duration_s: number }) => number;
   /**
    * The part of a route that does not shrink with the loop, in the goal's
    * unit: the drive out of town and back in. Villages on the open-road part
@@ -149,7 +162,9 @@ function measured(route: DirectionsRoute): Measured {
 export async function planRoutes(req: PlanRoutesRequest): Promise<PlanRoutesResponse> {
   const startedAt = Date.now();
   let directionsCalls = 0;
+  let communityRoutes = 0;
   const { query } = req;
+  const meta = () => ({ latency_ms: Date.now() - startedAt, directions_calls: directionsCalls, community_routes: communityRoutes });
 
   try {
     const resolved = await resolveOrigin(query, req.origin);
@@ -170,6 +185,30 @@ export async function planRoutes(req: PlanRoutesRequest): Promise<PlanRoutesResp
         fit_score: fit,
         heading_deg: heading,
         score: scoreRoute(query, m.metrics, fit),
+        source: "generated",
+        community: null,
+      };
+    };
+
+    const communityCandidate = (row: CommunityRouteRow): RouteCandidate => {
+      const scorable = scorableFromRow(row);
+      const fit = fitScore(goal.measure(scorable), goal.target, goal.min, goal.max);
+      return {
+        feature: featureFromRow(row),
+        origin,
+        origin_label: resolved.label,
+        fit_score: fit,
+        heading_deg: null,
+        score: scoreRoute(query, measureRoute(scorable), fit),
+        source: "community",
+        community: {
+          id: row.id,
+          title: row.title,
+          description: row.description,
+          tags: row.tags,
+          upvote_count: row.upvote_count,
+          start_distance_m: row.start_distance_m,
+        },
       };
     };
 
@@ -192,8 +231,27 @@ export async function planRoutes(req: PlanRoutesRequest): Promise<PlanRoutesResp
       return {
         ok: true,
         candidates: [candidate("p2p-0", `${resolved.label} → ${dest.name}`, measured(route), null)],
-        meta: { latency_ms: Date.now() - startedAt, directions_calls: directionsCalls },
+        meta: meta(),
       };
+    }
+
+    // --- Community routes first -------------------------------------------------
+    // Stored public routes starting near the driver, loosely bounded by the
+    // requested length (a time goal is converted at the assumed speed).
+    const { min: minKm, max: maxKm } = targetDistanceKm({ ...query.duration, ...query.distance });
+    const communityRows = await findCommunityRoutes({
+      origin,
+      radius_m: COMMUNITY_RADIUS_M,
+      min_m: minKm * 0.8 * 1000,
+      max_m: maxKm * 1.2 * 1000,
+      loop_only: query.route_shape === "loop",
+      limit: COMMUNITY_LIMIT,
+    });
+    communityRoutes = communityRows.length;
+    const communityCandidates = communityRows.map(communityCandidate).sort((a, b) => b.score.total - a.score.total);
+    const strong = communityCandidates.filter((c) => c.fit_score >= COMMUNITY_STRONG_FIT && c.score.total >= COMMUNITY_STRONG_TOTAL);
+    if (strong.length >= req.limit) {
+      return { ok: true, candidates: strong.slice(0, req.limit), meta: meta() };
     }
 
     // --- Loops / out-and-back from the origin ---------------------------------
@@ -265,24 +323,21 @@ export async function planRoutes(req: PlanRoutesRequest): Promise<PlanRoutesResp
       }
     }
 
-    if (pool.length === 0) {
+    if (pool.length === 0 && communityCandidates.length === 0) {
       return fail("no_route", "Couldn't build a loop from here with those constraints. Try a longer drive or fewer exclusions.");
     }
 
     // Score every loop we paid for; offer the best one per heading so the
-    // options differ in direction, not just in size.
+    // options differ in direction, not just in size. Community routes compete
+    // on the same score.
     const bestByHeading = new Map<number, RouteCandidate>();
     for (const { heading, m } of pool) {
       const c = candidate(`loop-${heading}`, `${Math.round(m.route.distance_m / 1000)} km loop from ${resolved.label}`, m, heading);
       const current = bestByHeading.get(heading);
       if (!current || c.score.total > current.score.total) bestByHeading.set(heading, c);
     }
-    const candidates = [...bestByHeading.values()].sort((a, b) => b.score.total - a.score.total);
-    return {
-      ok: true,
-      candidates: candidates.slice(0, req.limit),
-      meta: { latency_ms: Date.now() - startedAt, directions_calls: directionsCalls },
-    };
+    const candidates = [...bestByHeading.values(), ...communityCandidates].sort((a, b) => b.score.total - a.score.total);
+    return { ok: true, candidates: candidates.slice(0, req.limit), meta: meta() };
   } catch (error) {
     if (error instanceof MapboxError) {
       if (error.status === 503) return fail("maps_unconfigured", error.message);
