@@ -58,6 +58,8 @@ export interface RouteCandidate {
   source: RouteCandidateSource;
   /** Set when `source === "community"`. */
   community: CommunityRouteRef | null;
+  /** One-line description written by the curator (C3, `/api/routes/curate`). Null from `/api/routes/plan` or when the blurb call failed. */
+  blurb: string | null;
 }
 
 export type PlanRoutesErrorCode =
@@ -77,4 +79,26 @@ export interface PlanRoutesMeta {
 
 export type PlanRoutesResponse =
   | { ok: true; candidates: RouteCandidate[]; meta: PlanRoutesMeta }
+  | { ok: false; error: { code: PlanRoutesErrorCode; message: string } };
+
+/** Body of POST /api/routes/curate: identical to the planner's. */
+export const CurateRoutesRequestSchema = PlanRoutesRequestSchema;
+export type CurateRoutesRequest = PlanRoutesRequest;
+
+/** How the blurb call went. Null when it was skipped (no candidates). */
+export interface BlurbMeta {
+  model: string;
+  mock: boolean;
+  latency_ms: number;
+  /** False when the call failed or timed out; candidates then carry `blurb: null`. */
+  ok: boolean;
+}
+
+export interface CurateRoutesMeta extends PlanRoutesMeta {
+  blurbs: BlurbMeta | null;
+}
+
+/** Same envelope as the planner, with blurbs on the candidates. */
+export type CurateRoutesResponse =
+  | { ok: true; candidates: RouteCandidate[]; meta: CurateRoutesMeta }
   | { ok: false; error: { code: PlanRoutesErrorCode; message: string } };

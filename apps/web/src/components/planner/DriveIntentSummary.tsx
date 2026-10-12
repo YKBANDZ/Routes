@@ -273,6 +273,7 @@ export function DriveIntentSummary({
                       : c.feature.properties.title}{" "}
                   · match {Math.round(c.score.total * 100)}% · fit {Math.round(c.fit_score * 100)}%
                 </div>
+                {c.blurb && <div className="mt-1 text-xs leading-snug text-zinc-200">{c.blurb}</div>}
                 <div className="mt-0.5 text-[11px] text-zinc-400">{scoreLine(c.score)}</div>
               </button>
             ))}

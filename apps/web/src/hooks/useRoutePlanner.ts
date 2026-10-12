@@ -4,12 +4,12 @@
  * useRoutePlanner — second stage of the planner: DriveQuery → candidate routes.
  *
  * Handles the browser geolocation prompt (only when the query starts from the
- * current location), calls /api/routes/plan, and exposes the candidates plus
- * which one is selected for the map.
+ * current location), calls /api/routes/curate (plan + blurbs), and exposes the
+ * candidates plus which one is selected for the map.
  */
 import { useCallback, useRef, useState } from "react";
 
-import type { DriveQuery, LngLat, PlanRoutesErrorCode, PlanRoutesResponse, RouteCandidate } from "@routes/shared";
+import type { CurateRoutesResponse, DriveQuery, LngLat, PlanRoutesErrorCode, RouteCandidate } from "@routes/shared";
 
 export type RoutePlannerStatus = "idle" | "locating" | "routing" | "success" | "error";
 
@@ -87,12 +87,12 @@ export function useRoutePlanner(): UseRoutePlanner {
 
     setStatus("routing");
     try {
-      const response = await fetch("/api/routes/plan", {
+      const response = await fetch("/api/routes/curate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ query, origin, limit: 3 }),
       });
-      const payload = (await response.json()) as PlanRoutesResponse;
+      const payload = (await response.json()) as CurateRoutesResponse;
       if (requestId !== requestIdRef.current) return;
 
       if (payload.ok) {
