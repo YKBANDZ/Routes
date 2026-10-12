@@ -61,15 +61,16 @@ on a physical phone. Map, routing and the recorder are not in the mobile app yet
 |---|---|
 | Anthropic | Key set, credits added, live parse verified. |
 | Mapbox | Public token set and validated (geocoding, directions with annotations, map tiles). |
-| Supabase | Project in eu-west-1 (Ireland). PostGIS 3.3.7, full schema applied (8 tables). `DATABASE_URL` is the **direct** host (IPv6-only) and was **unreachable from the dev Mac on 2026-10-09** (no IPv6 route on that network): health reports `db: error`, seed and community lookup untested against Supabase. An IPv4 **pooler** string (session pooler port 5432 or transaction pooler 6543) fixes both this and the Vercel deployment. Publishable key and secret key set. Auth providers (Google, Apple, email) **not configured yet**. |
+| Supabase | Project in eu-west-1 (Ireland). PostGIS 3.3.7, full schema applied (8 tables). `DATABASE_URL` is the IPv4 **session pooler** (port 5432) since 2026-10-12; health green, `npm run db:seed` run, community lookup verified live (Ditchling loop returned). Use the **transaction pooler** (port 6543) in Vercel's env when deploying. Publishable key and secret key set. Auth providers (Google, Apple, email) **not configured yet**. |
 | Vercel | Not set up yet. |
 | Apple Developer / Google Play | Not set up yet. |
 
 ## In progress
 
-Nothing mid-flight. `develop` is clean at the merge of PR #15. One loose end: once an IPv4
-`DATABASE_URL` is in `.env.local`, run `npm run db:seed` and plan "an hour from Ditchling"
-to see the first Community candidate for real (CI already proves the SQL on PostGIS).
+Nothing mid-flight. `develop` is clean at the merge of PR #15. The database loose end is
+closed: with the pooler URL in place, "an hour from Ditchling" returns the seeded
+"Ditchling Beacon and the Weald loop" as a Community candidate (fit 87 %, ranked second
+behind a generated loop with more open road).
 
 ## Next, in order (see `docs/PHASE_2.md` for detail)
 
@@ -118,7 +119,6 @@ Everything a session could not fix is logged with its reason in `docs/ISSUES.md`
 
 ## Open questions for the user
 
-- Supabase transaction-pooler connection string (needed before Vercel).
 - Google OAuth client and Apple Sign in with Apple credentials for Supabase Auth (E2).
 - iOS bundle identifier: `com.routes.mobile` is a placeholder; decide before TestFlight.
 - Elevation source for scenery: Mapbox Terrain-RGB tiles (decode PNG server-side) or the
