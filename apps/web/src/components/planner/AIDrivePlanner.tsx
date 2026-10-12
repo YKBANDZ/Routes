@@ -37,7 +37,7 @@ const LOADING_LINES: ReadonlyArray<string> = [
 ];
 
 export function AIDrivePlanner() {
-  const { state, setPrompt, toggleTag, submit, cancel, reset: resetIntent, canSubmit } = useDrivePlanner();
+  const { state, setPrompt, toggleTag, submit, answerClarification, cancel, reset: resetIntent, canSubmit } = useDrivePlanner();
   const routing = useRoutePlanner();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const isLoading = state.status === "loading";
@@ -51,6 +51,14 @@ export function AIDrivePlanner() {
     routing.reset();
     return submit();
   }, [routing, submit]);
+  // An answer re-parses the intent, so any routes built from the old one are stale.
+  const answer = useCallback(
+    (question: string, text: string) => {
+      routing.reset();
+      void answerClarification(question, text);
+    },
+    [routing, answerClarification],
+  );
 
   // Auto-grow the textarea with content (capped by CSS max-height).
   useEffect(() => {
@@ -199,7 +207,7 @@ export function AIDrivePlanner() {
           </motion.div>
         )}
 
-        {isLoading && (
+        {isLoading && !state.result && (
           <motion.div
             key="loading"
             initial={{ opacity: 0, y: 8 }}
@@ -237,13 +245,16 @@ export function AIDrivePlanner() {
           </motion.div>
         )}
 
-        {state.status === "success" && state.result && (
+        {(state.status === "success" || (isLoading && state.clarifications.length > 0)) && state.result && (
           <DriveIntentSummary
             key="result"
             query={state.result.query}
             model={state.result.model}
             mock={state.result.mock}
             latencyMs={state.result.latencyMs}
+            clarifications={state.clarifications}
+            onAnswerClarification={answer}
+            parsing={isLoading}
             routeStatus={routing.status}
             routeError={routing.error}
             candidates={routing.candidates}

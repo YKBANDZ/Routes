@@ -15,6 +15,7 @@ import {
   DEFAULT_UNITS,
   SINGLE_SELECT_GROUPS,
   getSmartTag,
+  type Clarification,
   type DriveQuery,
   type ParseDriveErrorCode,
   type ParseDriveResponse,
@@ -35,6 +36,8 @@ export interface PlannerState {
   status: PlannerStatus;
   prompt: string;
   selectedTagIds: string[];
+  /** Clarifying questions answered so far (C4); re-sent with every parse. */
+  clarifications: Clarification[];
   /** Present after a successful parse. Kept while a new request is loading so the UI can show stale-while-revalidate. */
   result: { query: DriveQuery; model: string; mock: boolean; latencyMs: number } | null;
   error: PlannerError | null;
@@ -46,6 +49,7 @@ type PlannerAction =
   | { type: "set_prompt"; prompt: string }
   | { type: "toggle_tag"; tagId: string }
   | { type: "clear_tags" }
+  | { type: "answer"; clarification: Clarification }
   | { type: "submit"; requestId: number }
   | { type: "succeed"; requestId: number; result: NonNullable<PlannerState["result"]> }
   | { type: "fail"; requestId: number; error: PlannerError }
@@ -56,6 +60,7 @@ const initialState: PlannerState = {
   status: "idle",
   prompt: "",
   selectedTagIds: [],
+  clarifications: [],
   result: null,
   error: null,
   requestId: 0,
@@ -64,7 +69,11 @@ const initialState: PlannerState = {
 function reducer(state: PlannerState, action: PlannerAction): PlannerState {
   switch (action.type) {
     case "set_prompt":
-      return { ...state, prompt: action.prompt };
+      // Editing the request makes earlier answers stale.
+      return { ...state, prompt: action.prompt, clarifications: action.prompt === state.prompt ? state.clarifications : [] };
+
+    case "answer":
+      return { ...state, clarifications: [...state.clarifications, action.clarification] };
 
     case "toggle_tag": {
       const tag = getSmartTag(action.tagId);
@@ -122,6 +131,8 @@ export interface UseDrivePlanner {
   clearTags: () => void;
   /** Sends the current prompt + tags to the parser. No-op if nothing to send. */
   submit: () => Promise<void>;
+  /** Records the answer to the curator's clarifying question and re-parses with it (C4). */
+  answerClarification: (question: string, answer: string) => Promise<void>;
   /** Cancels an in-flight request and returns to idle (keeps the typed prompt). */
   cancel: () => void;
   reset: () => void;
@@ -151,9 +162,8 @@ export function useDrivePlanner(): UseDrivePlanner {
     dispatch({ type: "cancel" });
   }, []);
 
-  const submit = useCallback(async () => {
-    if (!canSubmit) return;
-
+  /** The parse request itself; `clarifications` is passed explicitly because an answer is dispatched and sent in the same tick. */
+  const run = useCallback(async (clarifications: Clarification[]) => {
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -169,6 +179,7 @@ export function useDrivePlanner(): UseDrivePlanner {
         body: JSON.stringify({
           prompt: state.prompt.trim(),
           tags: state.selectedTagIds,
+          clarifications,
           context: {
             local_time_iso: new Date().toISOString(),
             units: DEFAULT_UNITS, // Phase 2: read from the signed-in user's profile.
@@ -207,7 +218,23 @@ export function useDrivePlanner(): UseDrivePlanner {
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
     }
-  }, [canSubmit, state.prompt, state.selectedTagIds, state.requestId]);
+  }, [state.prompt, state.selectedTagIds, state.requestId]);
 
-  return { state, setPrompt, toggleTag, clearTags, submit, cancel, reset, canSubmit };
+  const submit = useCallback(async () => {
+    if (!canSubmit) return;
+    await run(state.clarifications);
+  }, [canSubmit, run, state.clarifications]);
+
+  const answerClarification = useCallback(
+    async (question: string, answer: string) => {
+      const trimmed = answer.trim();
+      if (trimmed.length === 0 || state.status === "loading") return;
+      const clarification = { question: question.trim(), answer: trimmed };
+      dispatch({ type: "answer", clarification });
+      await run([...state.clarifications, clarification]);
+    },
+    [run, state.clarifications, state.status],
+  );
+
+  return { state, setPrompt, toggleTag, clearTags, submit, answerClarification, cancel, reset, canSubmit };
 }

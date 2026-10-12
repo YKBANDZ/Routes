@@ -60,11 +60,12 @@ function extractKm(raw: string): number | null {
 }
 
 export function mockParseDriveRequest(req: ParseDriveRequest): DriveQuery {
-  // Fold tag fragments into the text so one keyword pass covers both inputs.
+  // Fold tag fragments and follow-up answers into the text so one keyword pass covers all inputs.
   const tagText = req.tags
     .map((id) => SMART_TAGS.find((t) => t.id === id)?.promptFragment ?? "")
     .join(". ");
-  const text = `${req.prompt}. ${tagText}`.toLowerCase();
+  const answerText = req.clarifications.map((c) => c.answer).join(". ");
+  const text = `${req.prompt}. ${tagText}. ${answerText}`.toLowerCase();
 
   const archetypes: RoadArchetype[] = [];
   if (/\b(coast|coastal|sea|seaside|cliff)/.test(text)) archetypes.push("scenic_coastal");
@@ -111,7 +112,8 @@ export function mockParseDriveRequest(req: ParseDriveRequest): DriveQuery {
         : "any";
 
   const sceneryPriority = /\b(scenic|view|coast|sightsee)/.test(text) ? 0.85 : /\b(hard|aggressive|attack)/.test(text) ? 0.25 : 0.5;
-  const sparse = targetMinutes === null && targetKm === null && archetypes.length === 0 && vibes.length === 0;
+  // Once the driver has answered a follow-up we route with defaults rather than ask again.
+  const sparse = targetMinutes === null && targetKm === null && archetypes.length === 0 && vibes.length === 0 && req.clarifications.length === 0;
 
   const summaryBits: string[] = [];
   summaryBits.push(targetMinutes ? `A ${targetMinutes >= 60 ? `${Math.round(targetMinutes / 60)}-hour` : `${targetMinutes}-minute`}` : "A");

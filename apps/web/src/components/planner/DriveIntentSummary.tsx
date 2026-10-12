@@ -8,14 +8,14 @@
  * map replaces the placeholder below it.
  */
 import { motion } from "framer-motion";
-import { Ban, Clock, CircleHelp, Gauge, Milestone, Route, Sparkles, Users } from "lucide-react";
-
-import { LoaderCircle } from "lucide-react";
+import { Ban, Clock, CircleHelp, Gauge, LoaderCircle, MessageCircleReply, Milestone, Route, Sparkles, Users } from "lucide-react";
+import { useState, type FormEvent } from "react";
 
 import {
   DEFAULT_UNITS,
   formatDistance,
   formatMinutes,
+  type Clarification,
   type DistanceUnit,
   type DriveQuery,
   type RoadClass,
@@ -26,6 +26,7 @@ import {
 
 import { RouteMap } from "@/components/map/RouteMap";
 import type { RoutePlannerError, RoutePlannerStatus } from "@/hooks/useRoutePlanner";
+import { clarifyingQuestion } from "@/lib/ai/clarify";
 import { cn } from "@/lib/utils/cn";
 
 export interface DriveIntentSummaryProps {
@@ -35,6 +36,12 @@ export interface DriveIntentSummaryProps {
   latencyMs: number;
   /** Display units. Defaults to the launch-region default (miles). */
   units?: DistanceUnit;
+  /** Clarifying questions already answered (C4). */
+  clarifications?: Clarification[];
+  /** Answer the current clarifying question and re-parse. Omit to render the question read-only. */
+  onAnswerClarification?: (question: string, answer: string) => void;
+  /** True while a re-parse is in flight. */
+  parsing?: boolean;
   /** Routing-stage state from useRoutePlanner. */
   routeStatus?: RoutePlannerStatus;
   routeError?: RoutePlannerError | null;
@@ -120,12 +127,71 @@ function ChipRow({ title, items, tone }: { title: string; items: string[]; tone:
   );
 }
 
+/** The curator's clarifying question with an answer box (C4). */
+function ClarifyCard({
+  question,
+  onAnswer,
+  busy,
+}: {
+  question: string;
+  onAnswer?: (question: string, answer: string) => void;
+  busy: boolean;
+}) {
+  const [answer, setAnswer] = useState("");
+  const canSend = answer.trim().length > 0 && !busy && onAnswer !== undefined;
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!canSend) return;
+    onAnswer?.(question, answer);
+    setAnswer("");
+  };
+  return (
+    <form onSubmit={submit} className="flex flex-col gap-2.5 rounded-xl border border-sky-500/30 bg-sky-500/10 px-3 py-2.5 text-sm text-sky-100">
+      <div className="flex items-start gap-2.5">
+        <CircleHelp className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+        <span>{question}</span>
+      </div>
+      {onAnswer && (
+        <div className="flex items-center gap-2">
+          <label htmlFor="clarify-answer" className="sr-only">
+            Your answer
+          </label>
+          <input
+            id="clarify-answer"
+            value={answer}
+            onChange={(event) => setAnswer(event.target.value)}
+            disabled={busy}
+            maxLength={500}
+            placeholder="Type your answer…"
+            autoComplete="off"
+            className="h-9 min-w-0 flex-1 rounded-lg border border-sky-400/30 bg-zinc-950/60 px-3 text-sm text-zinc-50 placeholder:text-zinc-500 focus:border-sky-300 focus:outline-none disabled:opacity-60"
+          />
+          <button
+            type="submit"
+            disabled={!canSend}
+            className={cn(
+              "flex h-9 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors",
+              canSend ? "bg-sky-400 text-zinc-950 hover:bg-sky-300" : "cursor-not-allowed bg-zinc-800 text-zinc-500",
+            )}
+          >
+            {busy ? <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" /> : <MessageCircleReply className="size-3.5" aria-hidden="true" />}
+            Answer
+          </button>
+        </div>
+      )}
+    </form>
+  );
+}
+
 export function DriveIntentSummary({
   query,
   model,
   mock,
   latencyMs,
   units = DEFAULT_UNITS,
+  clarifications = [],
+  onAnswerClarification,
+  parsing = false,
   routeStatus = "idle",
   routeError = null,
   candidates = [],
@@ -162,6 +228,7 @@ export function DriveIntentSummary({
         : "Anywhere";
 
   const confidencePct = Math.round(query.confidence * 100);
+  const question = clarifyingQuestion(query, clarifications);
 
   return (
     <motion.section
@@ -178,13 +245,17 @@ export function DriveIntentSummary({
         <p className="text-base leading-snug text-zinc-100 sm:text-lg">{query.intent_summary}</p>
       </div>
 
-      {/* Clarifying question ---------------------------------------------- */}
-      {query.clarifying_question && (
-        <div className="flex items-start gap-2.5 rounded-xl border border-sky-500/30 bg-sky-500/10 px-3 py-2.5 text-sm text-sky-100">
-          <CircleHelp className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-          <span>{query.clarifying_question}</span>
-        </div>
+      {/* Clarifying loop (C4) --------------------------------------------- */}
+      {clarifications.length > 0 && (
+        <ul className="flex flex-col gap-1 text-xs text-zinc-400">
+          {clarifications.map((c) => (
+            <li key={c.question} className="truncate">
+              <span className="text-zinc-500">{c.question}</span> <span className="text-zinc-200">{c.answer}</span>
+            </li>
+          ))}
+        </ul>
       )}
+      {question && <ClarifyCard key={question} question={question} onAnswer={onAnswerClarification} busy={parsing} />}
 
       {/* Key stats ------------------------------------------------------- */}
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -309,7 +380,9 @@ export function DriveIntentSummary({
             ? "Plotting roads…"
             : candidates.length > 0
               ? "Try different roads"
-              : "Build my route"}
+              : question
+                ? "Build anyway"
+                : "Build my route"}
       </button>
 
       {/* Debug footer ----------------------------------------------------- */}

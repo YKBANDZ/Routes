@@ -58,6 +58,7 @@ export function parseDrive(
   const body: ParseDriveRequest = {
     prompt,
     tags,
+    clarifications: [], // C4's clarifying loop is web-only for now; mobile parity is on the list.
     context: { ...DEFAULT_DRIVE_CONTEXT, local_time_iso: new Date().toISOString(), ...context },
   };
   return request<ParseDriveResponse>("/api/ai/parse-drive", { method: "POST", body: JSON.stringify(body) });

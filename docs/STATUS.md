@@ -4,15 +4,21 @@ Last updated: 2026-10-12. Update this file at the end of every session (see `CLA
 
 ## Where we are
 
-Phase 1 complete. Phase 2 section A (infrastructure), B (Mapbox), C1 (the curation
-scorer), C2 (community-first lookup) and C3 (curate endpoint with AI blurbs) complete. All
-merged into `develop` via PRs #1–#14 with green CI. Section C has only C4 left. `main` still holds only the initial scaffold; promote `develop` → `main` after
+Phase 1 complete. Phase 2 sections A (infrastructure), B (Mapbox) and C (curation engine:
+scorer, community lookup, curate endpoint with AI blurbs, clarifying-question loop) are
+complete. All merged into `develop` via PRs #1–#15 with green CI. `main` still holds only
+the initial scaffold: STATUS has said "promote `develop` → `main` after section C is done
+and a route has been driven for real"; section C is done, the real drive has not happened. `main` still holds only the initial scaffold; promote `develop` → `main` after
 section C is done and a route has been driven for real.
 
 ### Working end to end today (web, `npm run dev`, http://localhost:3000)
 
 1. Natural-language prompt + smart tags → `POST /api/ai/parse-drive` → Claude (Opus 5.5,
    structured outputs) → typed `DriveQuery`, rendered as a confirmation card. ~7–14 s.
+   If confidence < 0.6 or the model set a clarifying question, the card asks it with an
+   answer box (max two rounds); the answer is re-sent as `clarifications` and re-parsed.
+   "surprise me" → "Roughly how long would you like to drive for?" → "about an hour of twisty
+   lanes from Macclesfield" → a routable query.
 2. "Build my route" → browser geolocation (or a geocoded named start) →
    `POST /api/routes/curate` → community routes from `find_candidate_routes()` (start within
    8 km, length-bounded) scored first; if three fit well Mapbox is skipped, otherwise loop
@@ -55,30 +61,36 @@ on a physical phone. Map, routing and the recorder are not in the mobile app yet
 |---|---|
 | Anthropic | Key set, credits added, live parse verified. |
 | Mapbox | Public token set and validated (geocoding, directions with annotations, map tiles). |
-| Supabase | Project in eu-west-1 (Ireland). PostGIS 3.3.7, full schema applied (8 tables). `DATABASE_URL` is the **direct** host (IPv6-only) and was **unreachable from the dev Mac on 2026-10-09** (no IPv6 route on that network): health reports `db: error`, seed and community lookup untested against Supabase. An IPv4 **pooler** string (session pooler port 5432 or transaction pooler 6543) fixes both this and the Vercel deployment. Publishable key and secret key set. Auth providers (Google, Apple, email) **not configured yet**. |
+| Supabase | Project in eu-west-1 (Ireland). PostGIS 3.3.7, full schema applied (8 tables). `DATABASE_URL` is the IPv4 **session pooler** (port 5432) since 2026-10-12; health green, `npm run db:seed` run, community lookup verified live (Ditchling loop returned). Use the **transaction pooler** (port 6543) in Vercel's env when deploying. Publishable key and secret key set. Auth providers (Google, Apple, email) **not configured yet**. |
 | Vercel | Not set up yet. |
 | Apple Developer / Google Play | Not set up yet. |
 
 ## In progress
 
-Nothing mid-flight. `develop` is clean at the merge of PR #14. One loose end: once an IPv4
-`DATABASE_URL` is in `.env.local`, run `npm run db:seed` and plan "an hour from Ditchling"
-to see the first Community candidate for real (CI already proves the SQL on PostGIS).
+Nothing mid-flight. `develop` is clean at the merge of PR #15. The database loose end is
+closed: with the pooler URL in place, "an hour from Ditchling" returns the seeded
+"Ditchling Beacon and the Weald loop" as a Community candidate (fit 87 %, ranked second
+behind a generated loop with more open road).
 
 ## Next, in order (see `docs/PHASE_2.md` for detail)
 
-1. **C4 clarifying-question loop** in the UI when confidence < 0.6 or `clarifying_question`
-   is set: ask, append the answer to the prompt, re-parse (multi-turn in UI only).
-2. **D navigation**: `/drive/[routeId]` full-screen map, live GPS marker, turn cues from
-   Directions steps (`road_ref` and `road_class` are on every step), off-route re-routing.
-3. **E persistence + auth**: save routes (`routes` table with `ai_query`, the
+1. **D1 `/drive/[routeId]` page**: full-screen map, route line, live GPS marker
+   (watchPosition), heading-up camera, remaining distance/time. Needs a way to hand a
+   candidate from the planner to the page: until E1 saves routes, keep the selected
+   candidate in memory / sessionStorage keyed by `feature.properties.id`.
+2. **D2 turn cues** from Directions steps (`road_ref`, `road_class`, maneuver type and
+   modifier are on every step) as a top banner, advanced by proximity to the next maneuver.
+3. **D3 off-route detection**: > 60 m from the line for 10 s → re-request Directions from the
+   current position to the next waypoint.
+4. **E persistence + auth**: save routes (`routes` table with `ai_query`, the
    `RouteMetrics` and the blurb), Supabase sign-in (Google, Apple, email), JWT verification
    on API routes, explore feed v0.
-4. Mobile parity: map + routing in the Plan tab (show `score`, blurb and the Community
-   badge), then the Phase 3 recorder.
-5. Deferred from C3 (see ISSUES.md #1, #3, #13): `driving-traffic` profile for the final
+5. Mobile parity: map + routing + clarifying loop in the Plan tab (show `score`, blurb and
+   the Community badge), then the Phase 3 recorder.
+6. Deferred from C3 (see ISSUES.md #1, #3, #13): `driving-traffic` profile for the final
    candidates so flow sees congestion; map-match stored community routes to recover
    annotations.
+7. Promote `develop` → `main` once a route has been driven for real with D1–D3.
 
 ## Known issues
 
@@ -107,7 +119,6 @@ Everything a session could not fix is logged with its reason in `docs/ISSUES.md`
 
 ## Open questions for the user
 
-- Supabase transaction-pooler connection string (needed before Vercel).
 - Google OAuth client and Apple Sign in with Apple credentials for Supabase Auth (E2).
 - iOS bundle identifier: `com.routes.mobile` is a placeholder; decide before TestFlight.
 - Elevation source for scenery: Mapbox Terrain-RGB tiles (decode PNG server-side) or the
