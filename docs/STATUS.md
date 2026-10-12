@@ -6,10 +6,9 @@ Last updated: 2026-10-12. Update this file at the end of every session (see `CLA
 
 Phase 1 complete. Phase 2 sections A (infrastructure), B (Mapbox) and C (curation engine:
 scorer, community lookup, curate endpoint with AI blurbs, clarifying-question loop) are
-complete. All merged into `develop` via PRs #1–#15 with green CI. `main` still holds only
-the initial scaffold: STATUS has said "promote `develop` → `main` after section C is done
-and a route has been driven for real"; section C is done, the real drive has not happened. `main` still holds only the initial scaffold; promote `develop` → `main` after
-section C is done and a route has been driven for real.
+complete, and D1 (the active drive screen) is built. All merged into `develop` via PRs
+#1–#16 with green CI. `main` still holds only the initial scaffold; promote `develop` →
+`main` once a route has been driven for real with D1–D3.
 
 ### Working end to end today (web, `npm run dev`, http://localhost:3000)
 
@@ -30,7 +29,15 @@ section C is done and a route has been driven for real.
    route drawn on the map. 7–12 s total, 0–10 Directions calls (capped at 14).
    `/api/routes/plan` is the same without blurbs (debug).
 3. Point-to-point with a named destination and must-include waypoints (also scored).
-4. `GET /api/health` reports ai / db / maps status (all green with current `.env.local`).
+4. "Start drive" on the selected candidate → `/drive/<feature id>` (D1): the candidate is
+   handed over in sessionStorage (`lib/drive/handoff.ts`), the page shows a full-screen map
+   with the route, a GPS arrow, a pitched heading-up camera that follows the driver (drag to
+   look around, Recentre to resume), and remaining distance / time / arrival / speed with a
+   progress bar. `lib/drive/progress.ts` snaps each fix to the line (windowed, forward-biased
+   search so loops and doubling-back roads stay monotonic) and is what D2 and D3 build on.
+   Desk testing: append `?sim=1&speed=25` (m/s) to the drive URL in development to play a
+   fake GPS along the route. Real GPS not yet driven (ISSUES.md #16).
+5. `GET /api/health` reports ai / db / maps status (all green with current `.env.local`).
 
 ### Curation scorer (C1, `apps/web/src/lib/curation/score.ts`)
 
@@ -67,30 +74,30 @@ on a physical phone. Map, routing and the recorder are not in the mobile app yet
 
 ## In progress
 
-Nothing mid-flight. `develop` is clean at the merge of PR #15. The database loose end is
-closed: with the pooler URL in place, "an hour from Ditchling" returns the seeded
-"Ditchling Beacon and the Weald loop" as a Community candidate (fit 87 %, ranked second
-behind a generated loop with more open road).
+Nothing mid-flight. `develop` is clean at the merge of PR #16 (D1).
 
 ## Next, in order (see `docs/PHASE_2.md` for detail)
 
-1. **D1 `/drive/[routeId]` page**: full-screen map, route line, live GPS marker
-   (watchPosition), heading-up camera, remaining distance/time. Needs a way to hand a
-   candidate from the planner to the page: until E1 saves routes, keep the selected
-   candidate in memory / sessionStorage keyed by `feature.properties.id`.
-2. **D2 turn cues** from Directions steps (`road_ref`, `road_class`, maneuver type and
-   modifier are on every step) as a top banner, advanced by proximity to the next maneuver.
-3. **D3 off-route detection**: > 60 m from the line for 10 s → re-request Directions from the
-   current position to the next waypoint.
-4. **E persistence + auth**: save routes (`routes` table with `ai_query`, the
+1. **D2 turn cues**: Directions `steps` (`instruction`, `maneuver_type`, `modifier`,
+   `location`, `road_ref`, `road_class`) are parsed in `directions-parse.ts` but are not on
+   `RouteCandidate` yet. Add `steps: DirectionsStep[]` to the candidate (move the step type
+   into `@routes/shared`; community routes get `[]`), stash it with the handoff, then in
+   `DriveScreen` render the next step as a top banner with a maneuver icon and advance it
+   when `progress.along_m` passes the step's distance along the line (snap each step's
+   `location` with `locateOnRoute` once at load).
+2. **D3 off-route detection**: `progress.off_route_m > 60` for 10 s → `POST` a new
+   Directions request from the current position to the next waypoint (needs the candidate's
+   via-points; `heading_deg` + `origin` reproduce a loop's) and swap the track. The panel
+   already shows the off-route distance.
+3. **E persistence + auth**: save routes (`routes` table with `ai_query`, the
    `RouteMetrics` and the blurb), Supabase sign-in (Google, Apple, email), JWT verification
-   on API routes, explore feed v0.
-5. Mobile parity: map + routing + clarifying loop in the Plan tab (show `score`, blurb and
-   the Community badge), then the Phase 3 recorder.
-6. Deferred from C3 (see ISSUES.md #1, #3, #13): `driving-traffic` profile for the final
+   on API routes, explore feed v0. Replaces the sessionStorage handoff with a real id.
+4. Mobile parity: map + routing + clarifying loop in the Plan tab (show `score`, blurb and
+   the Community badge), then the drive screen and the Phase 3 recorder.
+5. Deferred from C3 (see ISSUES.md #1, #3, #13): `driving-traffic` profile for the final
    candidates so flow sees congestion; map-match stored community routes to recover
    annotations.
-7. Promote `develop` → `main` once a route has been driven for real with D1–D3.
+6. Promote `develop` → `main` once a route has been driven for real with D1–D3.
 
 ## Known issues
 
@@ -111,6 +118,11 @@ Everything a session could not fix is logged with its reason in `docs/ISSUES.md`
   cache before multi-instance deployment.
 - No terrain source yet, so the scenery score has no elevation term and coastal / forest /
   mountain archetypes lean on the minor-road mix.
+- The drive screen has only run on simulated GPS; heading availability, accuracy and the
+  wake lock on a real phone are unverified (ISSUES.md #16). The `?sim=1` playback is
+  development-only (`NODE_ENV !== "production"`).
+- The drive handoff lives in sessionStorage, so a drive URL opened in another tab or
+  device shows "This route isn't available any more" until E1 saves routes.
 - The Claude Code iOS Simulator panel cannot attach because the Xcode beta bundle has no
   Simulator.app. Headless simctl screenshots work.
 - Open Claude Code sessions in `/Users/e1/Documents/Routes` as the primary folder: the desktop

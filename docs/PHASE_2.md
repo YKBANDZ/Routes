@@ -85,8 +85,16 @@ Phase 1 delivered the AI parsing layer, the planner UI and the data model. Phase
 
 ## D. Navigation & Active Drive Mode
 
-- [ ] **D1. `/drive/[routeId]` page.** Full-screen map, route line, live GPS marker (watchPosition),
-      heading-up camera, remaining distance/time.
+- [x] **D1. `/drive/[routeId]` page.** `components/drive/DriveScreen.tsx`: full-screen `RouteMap`
+      (new `fullscreen` variant), route line, arrow marker rotated to the heading, pitched heading-up
+      camera that follows the driver (drag pauses, Recentre resumes), bottom panel with remaining
+      distance / time / arrival / speed and a progress bar, wake lock, "You've arrived". The planner's
+      selected candidate is handed over through sessionStorage (`lib/drive/handoff.ts`, keyed by the
+      feature id) from a "Start drive" button. `lib/drive/progress.ts` (pure, 14 tests) snaps fixes to
+      the line with a windowed, forward-biased search (loops and doubling-back roads stay monotonic)
+      and reports off-route distance, remaining distance/time and heading. `useDrivePosition` wraps
+      `watchPosition`; `?sim=1&speed=<m/s>` plays a fake GPS along the route in development. (PR #16)
+      Not yet driven with real GPS.
 - [ ] **D2. Turn cues.** Render Directions `steps` as a top banner with maneuver icons; advance
       by proximity to the next maneuver point.
 - [ ] **D3. Off-route detection.** Distance from snapped position to route line > 60 m for 10 s →
