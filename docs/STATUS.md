@@ -6,8 +6,8 @@ Last updated: 2026-10-12. Update this file at the end of every session (see `CLA
 
 Phase 1 complete. Phase 2 sections A (infrastructure), B (Mapbox) and C (curation engine:
 scorer, community lookup, curate endpoint with AI blurbs, clarifying-question loop) are
-complete, and D1 (the active drive screen) is built. All merged into `develop` via PRs
-#1–#16 with green CI. `main` still holds only the initial scaffold; promote `develop` →
+complete, and D1 (the active drive screen) and D2 (turn cues) are built. All merged into
+`develop` via PRs #1–#17 with green CI. `main` still holds only the initial scaffold; promote `develop` →
 `main` once a route has been driven for real with D1–D3.
 
 ### Working end to end today (web, `npm run dev`, http://localhost:3000)
@@ -35,8 +35,12 @@ complete, and D1 (the active drive screen) is built. All merged into `develop` v
    look around, Recentre to resume), and remaining distance / time / arrival / speed with a
    progress bar. `lib/drive/progress.ts` snaps each fix to the line (windowed, forward-biased
    search so loops and doubling-back roads stay monotonic) and is what D2 and D3 build on.
-   Desk testing: append `?sim=1&speed=25` (m/s) to the drive URL in development to play a
-   fake GPS along the route. Real GPS not yet driven (ISSUES.md #16).
+   Turn cues (D2): `RouteCandidate.steps` → `lib/drive/cues.ts` → a top banner with the
+   maneuver icon, "200 yd" / "0.4 mi" / "now", the instruction and a "then …" line when the
+   next turn is within 300 m; via-point arrive/depart pairs are dropped; community routes
+   (no steps) say "follow the line".
+   Desk testing: append `?sim=1&speed=25` (m/s, optional `&from=<metres>`) to the drive URL
+   in development to play a fake GPS along the route. Real GPS not yet driven (ISSUES.md #16).
 5. `GET /api/health` reports ai / db / maps status (all green with current `.env.local`).
 
 ### Curation scorer (C1, `apps/web/src/lib/curation/score.ts`)
@@ -74,30 +78,30 @@ on a physical phone. Map, routing and the recorder are not in the mobile app yet
 
 ## In progress
 
-Nothing mid-flight. `develop` is clean at the merge of PR #16 (D1).
+Nothing mid-flight. `develop` is clean at the merge of PR #17 (D2).
 
 ## Next, in order (see `docs/PHASE_2.md` for detail)
 
-1. **D2 turn cues**: Directions `steps` (`instruction`, `maneuver_type`, `modifier`,
-   `location`, `road_ref`, `road_class`) are parsed in `directions-parse.ts` but are not on
-   `RouteCandidate` yet. Add `steps: DirectionsStep[]` to the candidate (move the step type
-   into `@routes/shared`; community routes get `[]`), stash it with the handoff, then in
-   `DriveScreen` render the next step as a top banner with a maneuver icon and advance it
-   when `progress.along_m` passes the step's distance along the line (snap each step's
-   `location` with `locateOnRoute` once at load).
-2. **D3 off-route detection**: `progress.off_route_m > 60` for 10 s → `POST` a new
-   Directions request from the current position to the next waypoint (needs the candidate's
-   via-points; `heading_deg` + `origin` reproduce a loop's) and swap the track. The panel
-   already shows the off-route distance.
-3. **E persistence + auth**: save routes (`routes` table with `ai_query`, the
-   `RouteMetrics` and the blurb), Supabase sign-in (Google, Apple, email), JWT verification
-   on API routes, explore feed v0. Replaces the sessionStorage handoff with a real id.
-4. Mobile parity: map + routing + clarifying loop in the Plan tab (show `score`, blurb and
-   the Community badge), then the drive screen and the Phase 3 recorder.
-5. Deferred from C3 (see ISSUES.md #1, #3, #13): `driving-traffic` profile for the final
+1. **D3 off-route detection**: `progress.off_route_m > 60` for 10 s → request a new
+   route from the current position back onto the remaining route and swap the track and
+   cues. Pieces in place: the panel already shows the off-route distance; `RouteCandidate`
+   carries `origin`, `heading_deg` and `steps`, and the next cue's `location` is the natural
+   re-join target (route from the fix to the next maneuver point, then splice the untouched
+   remainder of the line and steps after it). Needs a small server endpoint
+   (`POST /api/routes/reroute` → `getDirections([fix, nextManeuver])`, honouring the
+   query's `avoid`), a 10-second debounce in `DriveScreen`, and a way to rebuild `track`
+   and `cues` from the spliced geometry (`buildTrack` / `buildCues` are pure; the stashed
+   candidate can be rewritten so a reload keeps the new line).
+2. **E persistence + auth**: save routes (`routes` table with `ai_query`, the
+   `RouteMetrics`, the blurb and now the steps), Supabase sign-in (Google, Apple, email),
+   JWT verification on API routes, explore feed v0. Replaces the sessionStorage handoff
+   with a real id.
+3. Mobile parity: map + routing + clarifying loop in the Plan tab (show `score`, blurb and
+   the Community badge), then the drive screen with cues, and the Phase 3 recorder.
+4. Deferred from C3 (see ISSUES.md #1, #3, #13): `driving-traffic` profile for the final
    candidates so flow sees congestion; map-match stored community routes to recover
-   annotations.
-6. Promote `develop` → `main` once a route has been driven for real with D1–D3.
+   annotations (which would also give them steps for D2).
+5. Promote `develop` → `main` once a route has been driven for real with D1–D3.
 
 ## Known issues
 
@@ -121,6 +125,12 @@ Everything a session could not fix is logged with its reason in `docs/ISSUES.md`
 - The drive screen has only run on simulated GPS; heading availability, accuracy and the
   wake lock on a real phone are unverified (ISSUES.md #16). The `?sim=1` playback is
   development-only (`NODE_ENV !== "production"`).
+- Turn cues are text and icon only: no voice, and Mapbox's instruction wording is shown as
+  is ("Turn left onto High Street/B2112."). Community routes have no steps until they are
+  map-matched or saved with them (E1).
+- In the desktop app's browser pane, a hidden pane throttles the page's timers, so the
+  simulated drive crawls and screenshots go stale; `document.body.textContent` still reads
+  the live state.
 - The drive handoff lives in sessionStorage, so a drive URL opened in another tab or
   device shows "This route isn't available any more" until E1 saves routes.
 - The Claude Code iOS Simulator panel cannot attach because the Xcode beta bundle has no

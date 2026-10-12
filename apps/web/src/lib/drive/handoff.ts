@@ -45,7 +45,9 @@ export function parseStashedCandidate(raw: string | null): RouteCandidate | null
   if (!raw) return null;
   try {
     const parsed: unknown = JSON.parse(raw);
-    return isCandidate(parsed) ? parsed : null;
+    if (!isCandidate(parsed)) return null;
+    // Candidates stashed before D2 carry no steps; treat them as community-style routes.
+    return { ...parsed, steps: Array.isArray(parsed.steps) ? parsed.steps : [] };
   } catch {
     return null;
   }
