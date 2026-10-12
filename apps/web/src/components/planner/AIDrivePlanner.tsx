@@ -13,10 +13,14 @@
  */
 import { AnimatePresence, motion } from "framer-motion";
 import { CircleAlert, LoaderCircle, RotateCcw, Send, X } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, type KeyboardEvent } from "react";
+
+import type { RouteCandidate } from "@routes/shared";
 
 import { useDrivePlanner } from "@/hooks/useDrivePlanner";
 import { useRoutePlanner } from "@/hooks/useRoutePlanner";
+import { stashCandidate } from "@/lib/drive/handoff";
 import { cn } from "@/lib/utils/cn";
 import { DriveIntentSummary } from "./DriveIntentSummary";
 import { SmartTagBar } from "./SmartTagBar";
@@ -39,8 +43,18 @@ const LOADING_LINES: ReadonlyArray<string> = [
 export function AIDrivePlanner() {
   const { state, setPrompt, toggleTag, submit, answerClarification, cancel, reset: resetIntent, canSubmit } = useDrivePlanner();
   const routing = useRoutePlanner();
+  const router = useRouter();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const isLoading = state.status === "loading";
+
+  // Hand the chosen candidate to the drive screen (D1) via sessionStorage.
+  const startDrive = useCallback(
+    (candidate: RouteCandidate) => {
+      const id = stashCandidate(candidate);
+      if (id) router.push(`/drive/${encodeURIComponent(id)}`);
+    },
+    [router],
+  );
 
   // Starting over clears both stages; a new parse also drops stale routes.
   const reset = useCallback(() => {
@@ -261,6 +275,7 @@ export function AIDrivePlanner() {
             selectedIndex={routing.selectedIndex}
             onSelectCandidate={routing.select}
             onBuildRoute={routing.build}
+            onStartDrive={startDrive}
           />
         )}
       </AnimatePresence>

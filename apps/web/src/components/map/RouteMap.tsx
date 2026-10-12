@@ -29,6 +29,12 @@ export interface RouteMapProps {
   route?: RouteFeature | null;
   /** Show the "locate me" control and centre on the driver when no route is given. */
   locate?: boolean;
+  /**
+   * "card" (default): rounded, bordered, zoom buttons. "fullscreen": edge to
+   * edge with no chrome but the attribution, for the active drive screen,
+   * which drives the camera itself.
+   */
+  variant?: "card" | "fullscreen";
   /** Tailwind classes for the container (give it a height). */
   className?: string;
   /** Called once the style has loaded and the map is interactive. */
@@ -40,7 +46,7 @@ type MapState = "loading" | "ready" | "missing-token" | "error";
 /** Inlined at build time by Next; undefined means the map cannot load. */
 const MAPBOX_TOKEN = process.env.NEXT_PUBLIC_MAPBOX_TOKEN;
 
-export function RouteMap({ route = null, locate = true, className, onReady }: RouteMapProps) {
+export function RouteMap({ route = null, locate = true, variant = "card", className, onReady }: RouteMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapboxMap | null>(null);
   const [state, setState] = useState<MapState>(() => (MAPBOX_TOKEN ? "loading" : "missing-token"));
@@ -74,7 +80,7 @@ export function RouteMap({ route = null, locate = true, className, onReady }: Ro
       mapRef.current = map;
 
       map.addControl(new mapboxgl.AttributionControl({ compact: true }), "bottom-right");
-      map.addControl(new mapboxgl.NavigationControl({ showCompass: false }), "top-right");
+      if (variant === "card") map.addControl(new mapboxgl.NavigationControl({ showCompass: false }), "top-right");
 
       if (locate) {
         const geolocate = new mapboxgl.GeolocateControl({
@@ -122,8 +128,8 @@ export function RouteMap({ route = null, locate = true, className, onReady }: Ro
       map?.remove();
       mapRef.current = null;
     };
-    // The map is created once; `route` and `locate` are read at mount only
-    // for the initial centring, and route updates are handled below.
+    // The map is created once; `route`, `locate` and `variant` are read at
+    // mount only for the initial set-up, and route updates are handled below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -152,7 +158,14 @@ export function RouteMap({ route = null, locate = true, className, onReady }: Ro
   }, [route, state]);
 
   return (
-    <div className={cn("relative overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900", className)}>
+    <div
+      className={cn(
+        "overflow-hidden bg-zinc-900",
+        // Fullscreen fills its positioned parent; the card sizes itself from className.
+        variant === "card" ? "relative rounded-xl border border-zinc-800" : "absolute inset-0",
+        className,
+      )}
+    >
       {/* Inline style: mapbox-gl.css sets `.mapboxgl-map { position: relative }`,
           which would beat a Tailwind `absolute` utility and collapse the height. */}
       <div ref={containerRef} style={{ position: "absolute", inset: 0 }} />

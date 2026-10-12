@@ -1,0 +1,372 @@
+"use client";
+
+/**
+ * DriveScreen — the active drive (Phase 2 D1).
+ *
+ * Full-screen map with the route line, a live GPS arrow, a heading-up camera
+ * that follows the driver, and a bottom panel with what is left: distance,
+ * time and arrival. The candidate arrives from the planner through
+ * sessionStorage (lib/drive/handoff.ts); every fix is snapped to the route
+ * by lib/drive/progress.ts, which D2 (turn cues) and D3 (off-route) build on.
+ *
+ * Dev aid: `?sim=1` (optionally `&speed=<m/s>`) plays a fake GPS along the
+ * route so the screen can be exercised without a car. Development builds only.
+ */
+import { useRouter, useSearchParams } from "next/navigation";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Crosshair, Flag, LoaderCircle, Satellite, X } from "lucide-react";
+import type { Map as MapboxMap, Marker } from "mapbox-gl";
+
+import { DEFAULT_UNITS, formatDistance, formatMinutes, kmToMiles, type DistanceUnit, type RouteCandidate } from "@routes/shared";
+
+import { RouteMap } from "@/components/map/RouteMap";
+import { useDrivePosition, type DriveFix, type SimulationOptions } from "@/hooks/useDrivePosition";
+import { parseStashedCandidate, readStashedCandidate } from "@/lib/drive/handoff";
+import { buildTrack, locateOnRoute, pickHeading, type RouteProgress } from "@/lib/drive/progress";
+import { cn } from "@/lib/utils/cn";
+
+/** Camera while following: close enough to read the next bend, tilted so the road ahead fills the screen. */
+const FOLLOW_ZOOM = 16;
+const FOLLOW_PITCH = 55;
+/** Share of the viewport kept above the driver so the road ahead gets the space. */
+const LOOK_AHEAD_SHARE = 0.45;
+/** Within this of the end, with most of the route behind, the drive is done. */
+const ARRIVED_WITHIN_M = 60;
+/** Beyond this the panel says so (D3 will re-route). */
+const OFF_ROUTE_WARN_M = 60;
+/** Default simulated speed: ~45 mph. */
+const SIM_SPEED_MPS = 20;
+
+const SIMULATION_ALLOWED = process.env.NODE_ENV !== "production";
+
+export interface DriveScreenProps {
+  routeId: string;
+  units?: DistanceUnit;
+}
+
+type LoadState = { kind: "loading" } | { kind: "missing" } | { kind: "ready"; candidate: RouteCandidate };
+
+/** sessionStorage never notifies; the snapshot is read once per render. */
+const subscribeNever = () => () => {};
+
+export function DriveScreen({ routeId, units = DEFAULT_UNITS }: DriveScreenProps) {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+
+  // The candidate lives in sessionStorage, so it can only be read in the
+  // browser: the server snapshot is "unknown" and hydration fills it in.
+  const stashed = useSyncExternalStore(
+    subscribeNever,
+    () => readStashedCandidate(routeId),
+    () => undefined,
+  );
+  const load = useMemo<LoadState>(() => {
+    if (stashed === undefined) return { kind: "loading" };
+    const candidate = parseStashedCandidate(stashed);
+    return candidate ? { kind: "ready", candidate } : { kind: "missing" };
+  }, [stashed]);
+
+  const candidate = load.kind === "ready" ? load.candidate : null;
+  const track = useMemo(() => (candidate ? buildTrack(candidate.feature) : null), [candidate]);
+
+  const simulation = useMemo<SimulationOptions | null>(() => {
+    if (!SIMULATION_ALLOWED || !track || searchParams.get("sim") !== "1") return null;
+    const speed = Number(searchParams.get("speed"));
+    return { track, speed_mps: Number.isFinite(speed) && speed > 0 ? speed : SIM_SPEED_MPS };
+  }, [track, searchParams]);
+
+  const position = useDrivePosition(simulation);
+
+  // --- Map, marker and camera -------------------------------------------------
+  const mapRef = useRef<MapboxMap | null>(null);
+  const markerRef = useRef<Marker | null>(null);
+  const [mapReady, setMapReady] = useState(false);
+  const [following, setFollowing] = useState(true);
+  const followingRef = useRef(true);
+  useEffect(() => {
+    followingRef.current = following;
+  }, [following]);
+
+  const onMapReady = useCallback((map: MapboxMap) => {
+    mapRef.current = map;
+    // A drag means the driver (or passenger) wants to look around; stop steering the camera.
+    map.on("dragstart", () => setFollowing(false));
+    setMapReady(true);
+  }, []);
+
+  // Create the arrow marker once the map is up.
+  useEffect(() => {
+    if (!mapReady) return;
+    const map = mapRef.current;
+    if (!map) return;
+    let cancelled = false;
+    void import("mapbox-gl").then(({ default: mapboxgl }) => {
+      if (cancelled || !mapRef.current) return;
+      markerRef.current = new mapboxgl.Marker({
+        element: arrowElement(),
+        rotationAlignment: "map",
+        pitchAlignment: "map",
+      });
+    });
+    return () => {
+      cancelled = true;
+      markerRef.current?.remove();
+      markerRef.current = null;
+    };
+  }, [mapReady]);
+
+  // --- Progress ---------------------------------------------------------------
+  const [progress, setProgress] = useState<RouteProgress | null>(null);
+  const progressRef = useRef<RouteProgress | null>(null);
+  const lastFixRef = useRef<DriveFix | null>(null);
+  const headingRef = useRef(0);
+  const [heading, setHeading] = useState(0);
+
+  const fix = position.fix;
+  useEffect(() => {
+    if (!fix || !track) return;
+    const next = locateOnRoute(track, fix.position, progressRef.current);
+    progressRef.current = next;
+    setProgress(next);
+
+    const h = pickHeading(fix, lastFixRef.current?.position ?? null, headingRef.current);
+    headingRef.current = h;
+    setHeading(h);
+    lastFixRef.current = fix;
+
+    const map = mapRef.current;
+    const marker = markerRef.current;
+    if (map && marker) {
+      marker.setLngLat(fix.position).setRotation(h);
+      if (!marker.getElement().isConnected) marker.addTo(map);
+      if (followingRef.current) steerCamera(map, fix, h);
+    }
+  }, [fix, track]);
+
+  const recentre = useCallback(() => {
+    setFollowing(true);
+    const map = mapRef.current;
+    const last = lastFixRef.current;
+    if (map && last) steerCamera(map, last, headingRef.current);
+  }, []);
+
+  // --- Keep the screen awake while driving ---------------------------------------
+  useWakeLock(load.kind === "ready");
+
+  const endDrive = useCallback(() => router.push("/"), [router]);
+
+  // --- Render -------------------------------------------------------------------
+  if (load.kind === "loading") {
+    return (
+      <Shell>
+        <div className="flex h-full items-center justify-center gap-2 text-sm text-zinc-400">
+          <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+          Loading your route…
+        </div>
+      </Shell>
+    );
+  }
+  if (load.kind === "missing" || !candidate || !track) {
+    return (
+      <Shell>
+        <div className="flex h-full flex-col items-center justify-center gap-4 px-6 text-center">
+          <p className="text-base text-zinc-200">This route isn&apos;t available any more.</p>
+          <p className="text-sm text-zinc-500">Routes you build stay in this tab until you close it. Plan a new drive to get going.</p>
+          <button type="button" onClick={endDrive} className="rounded-full bg-amber-400 px-5 py-2.5 text-sm font-semibold text-zinc-950 hover:bg-amber-300">
+            Plan a drive
+          </button>
+        </div>
+      </Shell>
+    );
+  }
+
+  const title = candidate.community?.title ?? candidate.feature.properties.title;
+  const arrived = progress !== null && progress.remaining_m <= ARRIVED_WITHIN_M && progress.fraction > 0.9;
+  const offRoute = progress !== null && progress.off_route_m > OFF_ROUTE_WARN_M;
+  const remainingKm = (progress?.remaining_m ?? candidate.feature.properties.distance_m) / 1000;
+  const remainingS = progress?.remaining_s ?? candidate.feature.properties.duration_s;
+  const speedText = speedLabel(fix?.speed_mps ?? null, units);
+
+  return (
+    <Shell>
+      <RouteMap route={candidate.feature} locate={false} variant="fullscreen" onReady={onMapReady} />
+
+      {/* Top bar ------------------------------------------------------------ */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-3 p-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
+        <div className="pointer-events-auto min-w-0 rounded-2xl border border-zinc-800 bg-zinc-950/85 px-3 py-2 shadow-lg shadow-black/40 backdrop-blur">
+          <div className="truncate text-sm font-medium text-zinc-100">{title}</div>
+          <div className="flex items-center gap-1.5 text-[11px] text-zinc-400">
+            <Satellite className={cn("size-3", gpsTone(position.status))} aria-hidden="true" />
+            {gpsLabel(position.status, fix)}
+            {position.status === "simulating" && <span className="rounded-full bg-sky-400/20 px-1.5 text-sky-200">simulated</span>}
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={endDrive}
+          aria-label="End drive"
+          className="pointer-events-auto flex size-11 shrink-0 items-center justify-center rounded-full border border-zinc-700 bg-zinc-950/85 text-zinc-200 shadow-lg shadow-black/40 backdrop-blur hover:border-zinc-500"
+        >
+          <X className="size-5" aria-hidden="true" />
+        </button>
+      </div>
+
+      {/* Alerts ------------------------------------------------------------- */}
+      {position.error && (
+        <div role="status" className="absolute inset-x-3 top-20 rounded-xl border border-amber-400/40 bg-amber-400/15 px-3 py-2 text-center text-sm text-amber-100 backdrop-blur">
+          {position.error}
+        </div>
+      )}
+
+      {/* Recentre ----------------------------------------------------------- */}
+      {!following && (
+        <button
+          type="button"
+          onClick={recentre}
+          className="absolute bottom-36 right-3 flex h-11 items-center gap-2 rounded-full border border-zinc-700 bg-zinc-950/85 px-4 text-sm text-zinc-100 shadow-lg shadow-black/40 backdrop-blur hover:border-zinc-500"
+        >
+          <Crosshair className="size-4" aria-hidden="true" />
+          Recentre
+        </button>
+      )}
+
+      {/* Bottom panel ------------------------------------------------------- */}
+      <div className="absolute inset-x-0 bottom-0 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <div
+          aria-live="polite"
+          className={cn(
+            "rounded-2xl border bg-zinc-950/85 px-4 py-3 shadow-xl shadow-black/50 backdrop-blur",
+            offRoute ? "border-amber-400/60" : "border-zinc-800",
+          )}
+        >
+          {arrived ? (
+            <div className="flex items-center gap-3">
+              <Flag className="size-6 text-amber-300" aria-hidden="true" />
+              <div>
+                <div className="text-lg font-semibold text-zinc-50">You&apos;ve arrived</div>
+                <div className="text-xs text-zinc-400">{formatDistance(candidate.feature.properties.distance_m / 1000, units)} driven</div>
+              </div>
+            </div>
+          ) : (
+            <div className="grid grid-cols-3 items-end gap-3">
+              <div>
+                <div className="text-[11px] uppercase tracking-wider text-zinc-500">Remaining</div>
+                <div className="text-2xl font-semibold tabular-nums text-zinc-50">{formatDistance(remainingKm, units)}</div>
+              </div>
+              <div>
+                <div className="text-[11px] uppercase tracking-wider text-zinc-500">Time</div>
+                <div className="text-2xl font-semibold tabular-nums text-zinc-50">{formatMinutes(Math.max(1, Math.ceil(remainingS / 60)))}</div>
+                <div className="text-[11px] text-zinc-400">arrive {etaLabel(remainingS)}</div>
+              </div>
+              <div className="text-right">
+                <div className="text-[11px] uppercase tracking-wider text-zinc-500">Speed</div>
+                <div className="text-2xl font-semibold tabular-nums text-zinc-50">{speedText}</div>
+                {offRoute && progress && (
+                  <div className="text-[11px] text-amber-200">off route · {Math.round(progress.off_route_m)} m</div>
+                )}
+              </div>
+            </div>
+          )}
+          {/* Progress bar */}
+          <div className="mt-3 h-1 overflow-hidden rounded-full bg-zinc-800">
+            <div className="h-full rounded-full bg-amber-400 transition-[width] duration-700" style={{ width: `${Math.round((progress?.fraction ?? 0) * 100)}%` }} />
+          </div>
+        </div>
+      </div>
+
+      {/* Heading readout for screen readers / debugging */}
+      <span className="sr-only">Heading {Math.round(heading)} degrees</span>
+    </Shell>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Helpers                                                                    */
+/* -------------------------------------------------------------------------- */
+
+function Shell({ children }: { children: React.ReactNode }) {
+  return <div className="fixed inset-0 overflow-hidden bg-zinc-950 text-zinc-50">{children}</div>;
+}
+
+/** Heading-up camera: driver in the lower part of the screen, road ahead above. */
+function steerCamera(map: MapboxMap, fix: DriveFix, heading: number) {
+  const height = map.getContainer().clientHeight;
+  map.easeTo({
+    center: fix.position,
+    bearing: heading,
+    zoom: FOLLOW_ZOOM,
+    pitch: FOLLOW_PITCH,
+    padding: { top: Math.round(height * LOOK_AHEAD_SHARE), bottom: 0, left: 0, right: 0 },
+    duration: 900,
+    easing: (t) => t,
+    essential: true,
+  });
+}
+
+/** The driver's arrow: a filled chevron pointing up (north) before rotation. */
+function arrowElement(): HTMLElement {
+  const el = document.createElement("div");
+  el.setAttribute("aria-hidden", "true");
+  el.style.width = "36px";
+  el.style.height = "36px";
+  el.innerHTML =
+    '<svg viewBox="0 0 36 36" width="36" height="36"><circle cx="18" cy="18" r="16" fill="rgba(11,13,16,0.85)" stroke="#fbbf24" stroke-width="2"/><path d="M18 7 L26 25 L18 21 L10 25 Z" fill="#fbbf24"/></svg>';
+  return el;
+}
+
+function gpsTone(status: string): string {
+  switch (status) {
+    case "watching":
+    case "simulating":
+      return "text-emerald-400";
+    case "denied":
+    case "unavailable":
+      return "text-rose-400";
+    default:
+      return "text-zinc-500";
+  }
+}
+
+function gpsLabel(status: string, fix: DriveFix | null): string {
+  if (status === "denied") return "Location blocked";
+  if (status === "unavailable") return "No location support";
+  if (!fix) return "Waiting for GPS…";
+  return `GPS ±${Math.round(fix.accuracy_m)} m`;
+}
+
+function speedLabel(speedMps: number | null, units: DistanceUnit): string {
+  if (speedMps === null) return "—";
+  const kmh = speedMps * 3.6;
+  const value = units === "mi" ? kmToMiles(kmh) : kmh;
+  return `${Math.round(value)} ${units === "mi" ? "mph" : "km/h"}`;
+}
+
+function etaLabel(remainingS: number): string {
+  const eta = new Date(Date.now() + remainingS * 1000);
+  return eta.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+/** Hold a screen wake lock while active; re-acquire when the tab comes back. */
+function useWakeLock(active: boolean) {
+  useEffect(() => {
+    if (!active || typeof navigator === "undefined" || !("wakeLock" in navigator)) return;
+    let sentinel: WakeLockSentinel | null = null;
+    let released = false;
+    const acquire = async () => {
+      try {
+        if (document.visibilityState !== "visible") return;
+        sentinel = await navigator.wakeLock.request("screen");
+        if (released) await sentinel.release();
+      } catch {
+        // Low battery or an unsupported platform: the drive still works, the screen may dim.
+      }
+    };
+    void acquire();
+    document.addEventListener("visibilitychange", acquire);
+    return () => {
+      released = true;
+      document.removeEventListener("visibilitychange", acquire);
+      void sentinel?.release();
+    };
+  }, [active]);
+}
