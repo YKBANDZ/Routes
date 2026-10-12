@@ -8,7 +8,7 @@
  * map replaces the placeholder below it.
  */
 import { motion } from "framer-motion";
-import { Ban, Clock, CircleHelp, Gauge, LoaderCircle, MessageCircleReply, Milestone, Route, Sparkles, Users } from "lucide-react";
+import { Ban, Clock, CircleHelp, Gauge, LoaderCircle, MessageCircleReply, Milestone, Navigation, Route, Sparkles, Users } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
 import {
@@ -50,6 +50,8 @@ export interface DriveIntentSummaryProps {
   onSelectCandidate?: (index: number) => void;
   /** Kicks off geolocation + /api/routes/plan. Omit to render the button disabled. */
   onBuildRoute?: (query: DriveQuery) => void;
+  /** Opens the active drive screen for the selected candidate (D1). Omit to hide the button. */
+  onStartDrive?: (candidate: RouteCandidate) => void;
 }
 
 /** "winding_country_lanes" → "winding country lanes" */
@@ -198,6 +200,7 @@ export function DriveIntentSummary({
   selectedIndex = 0,
   onSelectCandidate,
   onBuildRoute,
+  onStartDrive,
 }: DriveIntentSummaryProps) {
   const { duration, distance } = query;
   const selected = candidates[selectedIndex] ?? null;
@@ -358,15 +361,29 @@ export function DriveIntentSummary({
         </div>
       )}
 
+      {/* Start the drive (D1): primary once a candidate is selected */}
+      {selected && onStartDrive && !isRouting && (
+        <button
+          type="button"
+          onClick={() => onStartDrive(selected)}
+          className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-amber-400 text-sm font-semibold text-zinc-950 transition-colors hover:bg-amber-300"
+        >
+          <Navigation className="size-4" aria-hidden="true" />
+          Start drive
+        </button>
+      )}
+
       <button
         type="button"
         disabled={!onBuildRoute || isRouting}
         onClick={() => onBuildRoute?.(query)}
         className={cn(
           "flex h-12 w-full items-center justify-center gap-2 rounded-xl text-sm font-semibold transition-colors",
-          onBuildRoute && !isRouting
-            ? "bg-amber-400 text-zinc-950 hover:bg-amber-300"
-            : "cursor-not-allowed bg-zinc-800 text-zinc-500",
+          !onBuildRoute || isRouting
+            ? "cursor-not-allowed bg-zinc-800 text-zinc-500"
+            : selected && onStartDrive
+              ? "border border-zinc-700 text-zinc-200 hover:border-zinc-500"
+              : "bg-amber-400 text-zinc-950 hover:bg-amber-300",
         )}
       >
         {isRouting ? (
