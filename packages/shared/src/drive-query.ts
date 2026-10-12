@@ -225,12 +225,27 @@ export const DEFAULT_DRIVE_CONTEXT: DriveContext = {
   approx_location: null,
 };
 
+/** One clarifying exchange: the question the curator asked and what the driver answered. */
+export const ClarificationSchema = z.object({
+  question: z.string().trim().min(1).max(300),
+  answer: z.string().trim().min(1).max(500),
+});
+export type Clarification = z.infer<typeof ClarificationSchema>;
+
+/** Below this the planner asks before routing (C4). */
+export const CLARIFY_BELOW_CONFIDENCE = 0.6;
+
 /** Body of POST /api/ai/parse-drive. */
 export const ParseDriveRequestSchema = z.object({
   /** Free-text from the input box. May be empty if tags alone were tapped. */
   prompt: z.string().trim().max(1000).default(""),
   /** Smart-tag IDs the user toggled on (see components/planner/smartTags.ts). */
   tags: z.array(z.string().max(64)).max(16).default([]),
+  /**
+   * Answers to earlier clarifying questions, oldest first (C4). The parser
+   * stays single-shot: the whole exchange is re-sent and re-parsed each time.
+   */
+  clarifications: z.array(ClarificationSchema).max(5).default([]),
   context: DriveContextSchema.default(DEFAULT_DRIVE_CONTEXT),
 });
 export type ParseDriveRequest = z.infer<typeof ParseDriveRequestSchema>;

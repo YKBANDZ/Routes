@@ -72,9 +72,14 @@ Phase 1 delivered the AI parsing layer, the planner UI and the data model. Phase
       deterministic blurbs. `RouteCandidate.blurb`, `CurateRoutesResponse.meta.blurbs`. The
       planner hook now calls `/curate`; the picker shows the blurb. ~6 s extra on Opus 5.5.
       Still on `/plan`: nothing; it stays as the blurb-free debug endpoint. (PR #14)
-- [ ] **C4. Clarifying-question loop.** When `confidence < 0.6` or `clarifying_question` is set,
-      the planner asks, appends the answer to the prompt and re-parses (multi-turn in UI only;
-      the parser stays single-shot).
+- [x] **C4. Clarifying-question loop.** `ParseDriveRequest.clarifications` (question/answer pairs,
+      max 5) is rendered as a "Follow-up answers" section in the parser's user message (system
+      prompt tells the model to honour them and not re-ask); the mock parser folds answers in.
+      `lib/ai/clarify.ts` decides when to ask (`confidence < 0.6` or a question set, at most 2
+      rounds, never the same question twice, a fallback question when the model gave none).
+      `useDrivePlanner` keeps the exchanges and re-parses with them; `DriveIntentSummary` shows
+      the answered exchanges, the question with an answer box, and "Build anyway". Editing the
+      prompt clears the exchanges; the mobile app sends `clarifications: []`. (PR #15)
 - [x] **C5. Wire `onBuildRoute`.** Done early with B4: `DriveIntentSummary` → `/api/routes/plan`
       → candidate picker → `RouteMap`. C3 swapped the endpoint for `/api/routes/curate`.
 

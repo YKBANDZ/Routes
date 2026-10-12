@@ -51,6 +51,7 @@ Your only job on this turn: read what the driver typed (plus any smart tags they
 
 ## Clarifying questions
 Set clarifying_question (one short, friendly sentence) ONLY when you genuinely cannot route without an answer: no duration, no distance and no destination at all, or two incompatible hard constraints. If the request is merely sparse but routable with defaults, leave it null and lower confidence instead.
+If the message contains "Follow-up answers", the driver has already answered earlier questions: treat each answer as part of the request, let it override anything it contradicts in the original text, raise confidence accordingly, and never ask the same question again. After two follow-ups, route with sensible defaults rather than asking more.
 
 ## Tone
 intent_summary is shown to the driver as a confirmation. Write it as one warm, specific sentence in the second person, no emoji, max 140 characters.`;
@@ -74,6 +75,8 @@ export function buildDriveParserUserMessage(req: ParseDriveRequest): string {
     contextLines.push(`Approximate location: ${lat.toFixed(3)}, ${lng.toFixed(3)}`);
   }
 
+  const followUps = req.clarifications.map((c, i) => `${i + 1}. You asked: ${c.question}\n   Driver answered: ${c.answer}`);
+
   return [
     "## Driver's typed request",
     req.prompt.length > 0 ? req.prompt : "(nothing typed — tags only)",
@@ -81,6 +84,7 @@ export function buildDriveParserUserMessage(req: ParseDriveRequest): string {
     "## Smart tags tapped",
     tagLines.length > 0 ? tagLines.join("\n") : "(none)",
     "",
+    ...(followUps.length > 0 ? ["## Follow-up answers", followUps.join("\n"), ""] : []),
     "## Context",
     contextLines.join("\n"),
     "",
