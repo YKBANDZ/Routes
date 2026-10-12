@@ -1,12 +1,12 @@
 # Project status — session handoff
 
-Last updated: 2026-10-09. Update this file at the end of every session (see `CLAUDE.md`).
+Last updated: 2026-10-12. Update this file at the end of every session (see `CLAUDE.md`).
 
 ## Where we are
 
 Phase 1 complete. Phase 2 section A (infrastructure), B (Mapbox), C1 (the curation
-scorer) and C2 (community-first lookup) complete, plus the "Build my route" wiring. All
-merged into `develop` via PRs #1–#13 with green CI. `main` still holds only the initial scaffold; promote `develop` → `main` after
+scorer), C2 (community-first lookup) and C3 (curate endpoint with AI blurbs) complete. All
+merged into `develop` via PRs #1–#14 with green CI. Section C has only C4 left. `main` still holds only the initial scaffold; promote `develop` → `main` after
 section C is done and a route has been driven for real.
 
 ### Working end to end today (web, `npm run dev`, http://localhost:3000)
@@ -14,13 +14,15 @@ section C is done and a route has been driven for real.
 1. Natural-language prompt + smart tags → `POST /api/ai/parse-drive` → Claude (Opus 5.5,
    structured outputs) → typed `DriveQuery`, rendered as a confirmation card. ~7–14 s.
 2. "Build my route" → browser geolocation (or a geocoded named start) →
-   `POST /api/routes/plan` → community routes from `find_candidate_routes()` (start within
+   `POST /api/routes/curate` → community routes from `find_candidate_routes()` (start within
    8 km, length-bounded) scored first; if three fit well Mapbox is skipped, otherwise loop
    candidates from Mapbox Directions join them, each measured and scored by
-   `lib/curation/score.ts` → candidate picker ranked by `score.total`, showing match %,
-   fit %, "twisty N% · open road N% · mostly B-roads", and a Community badge with upvotes
-   and start distance for stored routes → route drawn on the map. 1–5 s, 0–10 Directions
-   calls (capped at 14). `meta.community_routes` counts what the DB returned.
+   `lib/curation/score.ts` → one small Claude call writes a one-line blurb per candidate
+   (`lib/ai/writeBlurbs.ts`, ~6 s, soft-fails to no blurb) → candidate picker ranked by
+   `score.total`, showing match %, fit %, the blurb, "twisty N% · open road N% · mostly
+   B-roads", and a Community badge with upvotes and start distance for stored routes →
+   route drawn on the map. 7–12 s total, 0–10 Directions calls (capped at 14).
+   `/api/routes/plan` is the same without blurbs (debug).
 3. Point-to-point with a named destination and must-include waypoints (also scored).
 4. `GET /api/health` reports ai / db / maps status (all green with current `.env.local`).
 
@@ -59,24 +61,24 @@ on a physical phone. Map, routing and the recorder are not in the mobile app yet
 
 ## In progress
 
-Nothing mid-flight. `develop` is clean at the merge of PR #13. One loose end: once an IPv4
+Nothing mid-flight. `develop` is clean at the merge of PR #14. One loose end: once an IPv4
 `DATABASE_URL` is in `.env.local`, run `npm run db:seed` and plan "an hour from Ditchling"
 to see the first Community candidate for real (CI already proves the SQL on PostGIS).
 
 ## Next, in order (see `docs/PHASE_2.md` for detail)
 
-1. **C3 `/api/routes/curate`**: scored top-3 + a one-line AI blurb per route (small Claude
-   call, cached prompt); swap the planner from `/api/routes/plan` to it. Consider the
-   `driving-traffic` profile for the final candidates so the flow score sees real
-   congestion, and map-matching stored community routes to recover annotations.
-2. **C4 clarifying-question loop** in the UI when confidence < 0.6.
-3. **D navigation**: `/drive/[routeId]` full-screen map, live GPS marker, turn cues from
-   Directions steps (`road_ref` and `road_class` are now on every step), off-route re-routing.
-4. **E persistence + auth**: save routes (`routes` table with `ai_query` and the
-   `RouteMetrics`), Supabase sign-in (Google, Apple, email), JWT verification on API
-   routes, explore feed v0.
-5. Mobile parity: map + routing in the Plan tab (show `score` and the Community badge),
-   then the Phase 3 recorder.
+1. **C4 clarifying-question loop** in the UI when confidence < 0.6 or `clarifying_question`
+   is set: ask, append the answer to the prompt, re-parse (multi-turn in UI only).
+2. **D navigation**: `/drive/[routeId]` full-screen map, live GPS marker, turn cues from
+   Directions steps (`road_ref` and `road_class` are on every step), off-route re-routing.
+3. **E persistence + auth**: save routes (`routes` table with `ai_query`, the
+   `RouteMetrics` and the blurb), Supabase sign-in (Google, Apple, email), JWT verification
+   on API routes, explore feed v0.
+4. Mobile parity: map + routing in the Plan tab (show `score`, blurb and the Community
+   badge), then the Phase 3 recorder.
+5. Deferred from C3 (see ISSUES.md #1, #3, #13): `driving-traffic` profile for the final
+   candidates so flow sees congestion; map-match stored community routes to recover
+   annotations.
 
 ## Known issues
 
@@ -90,8 +92,9 @@ Everything a session could not fix is logged with its reason in `docs/ISSUES.md`
 - Mapbox `driving` durations are pessimistic on UK A/B roads (Cat and Fiddle at 37 km/h
   average). `ASSUMED_SPEED_KMH` is 45 for the first loop guess; the correction passes use
   the measured durations.
-- Claude parse latency is 7–14 s on Opus 5.5 at low effort. Acceptable for now; consider
-  `claude-sonnet-5-5` for this call if it becomes a UX problem (set `ROUTES_AI_MODEL`).
+- Claude parse latency is 7–14 s on Opus 5.5 at low effort, and the C3 blurb call adds
+  ~6 s to "Build my route". Acceptable for now; consider `claude-sonnet-5-5` for these
+  calls if it becomes a UX problem (set `ROUTES_AI_MODEL`; both calls share it).
 - Geocode and Directions caches are in-memory per server instance; fine locally, needs a DB
   cache before multi-instance deployment.
 - No terrain source yet, so the scenery score has no elevation term and coastal / forest /

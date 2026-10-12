@@ -65,13 +65,18 @@ Phase 1 delivered the AI parsing layer, the planner UI and the data model. Phase
       Community badge in the picker. `npm run db:seed` inserts three fixture routes; CI seeds and
       runs the planner's query against PostGIS. Not yet exercised against Supabase from the dev Mac
       (no IPv6 route, see ISSUES.md #12). (PR #13)
-- [ ] **C3. `/api/routes/curate`.** Takes a `DriveQuery`, returns top-3 routes as GeoJSON +
-      scores + a one-line AI blurb per route (second, tiny Claude call with cached prompt).
+- [x] **C3. `/api/routes/curate`.** Same body as `/plan`; runs `planRoutes` then `lib/ai/writeBlurbs.ts`:
+      one structured-output Claude call (`BlurbsSchema`, cached system prompt in
+      `lib/ai/blurbPrompts.ts`, low effort, 15 s timeout, no retries) writes one line per
+      candidate from its metrics; any failure soft-fails to `blurb: null`. Mock mode writes
+      deterministic blurbs. `RouteCandidate.blurb`, `CurateRoutesResponse.meta.blurbs`. The
+      planner hook now calls `/curate`; the picker shows the blurb. ~6 s extra on Opus 5.5.
+      Still on `/plan`: nothing; it stays as the blurb-free debug endpoint. (PR #14)
 - [ ] **C4. Clarifying-question loop.** When `confidence < 0.6` or `clarifying_question` is set,
       the planner asks, appends the answer to the prompt and re-parses (multi-turn in UI only;
       the parser stays single-shot).
 - [x] **C5. Wire `onBuildRoute`.** Done early with B4: `DriveIntentSummary` → `/api/routes/plan`
-      → candidate picker → `RouteMap`. C3 will swap the endpoint for the scored curate call.
+      → candidate picker → `RouteMap`. C3 swapped the endpoint for `/api/routes/curate`.
 
 ## D. Navigation & Active Drive Mode
 

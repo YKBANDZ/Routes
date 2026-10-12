@@ -187,6 +187,7 @@ export async function planRoutes(req: PlanRoutesRequest): Promise<PlanRoutesResp
         score: scoreRoute(query, m.metrics, fit),
         source: "generated",
         community: null,
+        blurb: null,
       };
     };
 
@@ -209,6 +210,7 @@ export async function planRoutes(req: PlanRoutesRequest): Promise<PlanRoutesResp
           upvote_count: row.upvote_count,
           start_distance_m: row.start_distance_m,
         },
+        blurb: null,
       };
     };
 
