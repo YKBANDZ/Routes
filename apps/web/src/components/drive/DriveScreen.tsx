@@ -32,12 +32,31 @@ import {
 } from "lucide-react";
 import type { Map as MapboxMap, Marker } from "mapbox-gl";
 
-import { DEFAULT_UNITS, formatDistance, formatMinutes, kmToMiles, type DistanceUnit, type RouteCandidate, type RouteStep } from "@routes/shared";
+import {
+  DEFAULT_UNITS,
+  formatDistance,
+  formatMinutes,
+  kmToMiles,
+  type DistanceUnit,
+  type LineStringGeometry,
+  type RejoinGuide,
+  type RejoinResponse,
+  type RouteStep,
+} from "@routes/shared";
 
 import { RouteMap } from "@/components/map/RouteMap";
 import { useDrivePosition, type DriveFix, type SimulationOptions } from "@/hooks/useDrivePosition";
 import { buildCues, formatCueDistance, nextCue, primaryInstruction } from "@/lib/drive/cues";
-import { parseStashedCandidate, readStashedCandidate } from "@/lib/drive/handoff";
+import { parseStashedHandoff, readStashedCandidate, type DriveHandoff } from "@/lib/drive/handoff";
+import {
+  INITIAL_OFF_ROUTE,
+  OFF_ROUTE_M,
+  advanceOffRoute,
+  canOfferGuide,
+  rejoinFor,
+  type OffRouteState,
+  type Rejoin,
+} from "@/lib/drive/offroute";
 import { buildTrack, locateOnRoute, pickHeading, type RouteProgress } from "@/lib/drive/progress";
 import { cn } from "@/lib/utils/cn";
 
@@ -48,8 +67,6 @@ const FOLLOW_PITCH = 55;
 const LOOK_AHEAD_SHARE = 0.45;
 /** Within this of the end, with most of the route behind, the drive is done. */
 const ARRIVED_WITHIN_M = 60;
-/** Beyond this the panel says so (D3 will re-route). */
-const OFF_ROUTE_WARN_M = 60;
 /** Default simulated speed: ~45 mph. */
 const SIM_SPEED_MPS = 20;
 
@@ -60,7 +77,9 @@ export interface DriveScreenProps {
   units?: DistanceUnit;
 }
 
-type LoadState = { kind: "loading" } | { kind: "missing" } | { kind: "ready"; candidate: RouteCandidate };
+type LoadState = { kind: "loading" } | { kind: "missing" } | { kind: "ready"; handoff: DriveHandoff };
+
+type GuideStatus = "idle" | "loading" | "error";
 
 /** sessionStorage never notifies; the snapshot is read once per render. */
 const subscribeNever = () => () => {};
@@ -78,11 +97,12 @@ export function DriveScreen({ routeId, units = DEFAULT_UNITS }: DriveScreenProps
   );
   const load = useMemo<LoadState>(() => {
     if (stashed === undefined) return { kind: "loading" };
-    const candidate = parseStashedCandidate(stashed);
-    return candidate ? { kind: "ready", candidate } : { kind: "missing" };
+    const handoff = parseStashedHandoff(stashed);
+    return handoff ? { kind: "ready", handoff } : { kind: "missing" };
   }, [stashed]);
 
-  const candidate = load.kind === "ready" ? load.candidate : null;
+  const handoff = load.kind === "ready" ? load.handoff : null;
+  const candidate = handoff?.candidate ?? null;
   const track = useMemo(() => (candidate ? buildTrack(candidate.feature) : null), [candidate]);
   // Turn cues (D2): each step's maneuver snapped onto the line once.
   const cues = useMemo(() => (track && candidate ? buildCues(track, candidate.steps) : []), [track, candidate]);
@@ -91,10 +111,18 @@ export function DriveScreen({ routeId, units = DEFAULT_UNITS }: DriveScreenProps
     if (!SIMULATION_ALLOWED || !track || searchParams.get("sim") !== "1") return null;
     const speed = Number(searchParams.get("speed"));
     const from = Number(searchParams.get("from"));
+    // `detour=<start m>,<length m>,<offset m>` leaves the route for a stretch (D3 testing);
+    // a negative offset goes west instead of east.
+    const detourParts = (searchParams.get("detour") ?? "").split(",").map(Number);
+    const detour =
+      detourParts.length === 3 && detourParts.every((n) => Number.isFinite(n)) && detourParts[0] >= 0 && detourParts[1] > 0 && detourParts[2] !== 0
+        ? { start_m: detourParts[0], length_m: detourParts[1], offset_m: detourParts[2] }
+        : undefined;
     return {
       track,
       speed_mps: Number.isFinite(speed) && speed > 0 ? speed : SIM_SPEED_MPS,
       start_m: Number.isFinite(from) && from > 0 ? from : 0,
+      detour,
     };
   }, [track, searchParams]);
 
@@ -145,12 +173,39 @@ export function DriveScreen({ routeId, units = DEFAULT_UNITS }: DriveScreenProps
   const headingRef = useRef(0);
   const [heading, setHeading] = useState(0);
 
+  // --- Off route (D3): say so, point at the way back, never re-route -----------------
+  const [offRoute, setOffRoute] = useState<OffRouteState>(INITIAL_OFF_ROUTE);
+  const offRouteRef = useRef<OffRouteState>(INITIAL_OFF_ROUTE);
+  /** The last fix that was on the line: the countdown and cues freeze here while off route. */
+  const lastOnRouteRef = useRef<RouteProgress | null>(null);
+  const [rejoin, setRejoin] = useState<Rejoin | null>(null);
+  const [guide, setGuide] = useState<RejoinGuide | null>(null);
+  const [guideStatus, setGuideStatus] = useState<GuideStatus>("idle");
+  const guideRequestRef = useRef(0);
+
   const fix = position.fix;
   useEffect(() => {
     if (!fix || !track) return;
-    const next = locateOnRoute(track, fix.position, progressRef.current);
-    progressRef.current = next;
-    setProgress(next);
+    const snapped = locateOnRoute(track, fix.position, lastOnRouteRef.current ?? progressRef.current);
+    const wasOff = offRouteRef.current.status === "off";
+    const state = advanceOffRoute(offRouteRef.current, snapped?.off_route_m ?? Infinity, fix.timestamp);
+    offRouteRef.current = state;
+    setOffRoute(state);
+
+    if (state.status === "off") {
+      // Progress stays where the driver left the line; aim at the route ahead.
+      setRejoin(rejoinFor(track, fix.position, lastOnRouteRef.current));
+    } else if (snapped) {
+      progressRef.current = snapped;
+      setProgress(snapped);
+      if (snapped.off_route_m <= OFF_ROUTE_M) lastOnRouteRef.current = snapped;
+      if (wasOff) {
+        setRejoin(null);
+        setGuide(null);
+        setGuideStatus("idle");
+        guideRequestRef.current += 1; // drop any guide still in flight
+      }
+    }
 
     const h = pickHeading(fix, lastFixRef.current?.position ?? null, headingRef.current);
     headingRef.current = h;
@@ -172,6 +227,32 @@ export function DriveScreen({ routeId, units = DEFAULT_UNITS }: DriveScreenProps
     const last = lastFixRef.current;
     if (map && last) steerCamera(map, last, headingRef.current);
   }, []);
+
+  /** "Guide me back": one short Directions leg from here to the rejoin point, drawn as a dashed line. */
+  const requestGuide = useCallback(async () => {
+    const from = lastFixRef.current?.position;
+    const to = rejoin?.target.snapped;
+    if (!from || !to || !handoff) return;
+    const id = ++guideRequestRef.current;
+    setGuideStatus("loading");
+    try {
+      const response = await fetch("/api/routes/rejoin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ from, to, avoid: handoff.avoid }),
+      });
+      const payload = (await response.json()) as RejoinResponse;
+      if (id !== guideRequestRef.current) return;
+      if (payload.ok) {
+        setGuide(payload.guide);
+        setGuideStatus("idle");
+      } else {
+        setGuideStatus("error");
+      }
+    } catch {
+      if (id === guideRequestRef.current) setGuideStatus("error");
+    }
+  }, [rejoin, handoff]);
 
   // --- Keep the screen awake while driving ---------------------------------------
   useWakeLock(load.kind === "ready");
@@ -207,18 +288,25 @@ export function DriveScreen({ routeId, units = DEFAULT_UNITS }: DriveScreenProps
   // Before the first fix the driver is at the start, so the depart cue shows.
   const cue = cues.length > 0 ? nextCue(cues, progress?.along_m ?? 0) : null;
   const arrived = progress !== null && progress.remaining_m <= ARRIVED_WITHIN_M && progress.fraction > 0.9;
-  const offRoute = progress !== null && progress.off_route_m > OFF_ROUTE_WARN_M;
+  const isOff = offRoute.status === "off" && rejoin !== null && fix !== null;
+  // Straight dashed line to the rejoin point until a guide leg has been fetched.
+  const guideLine: LineStringGeometry | null = isOff
+    ? (guide?.geometry ?? { type: "LineString", coordinates: [fix.position, rejoin.target.snapped] })
+    : null;
+  const offerGuide = isOff && canOfferGuide(offRoute, rejoin.straight_m, fix.timestamp);
   const remainingKm = (progress?.remaining_m ?? candidate.feature.properties.distance_m) / 1000;
   const remainingS = progress?.remaining_s ?? candidate.feature.properties.duration_s;
   const speedText = speedLabel(fix?.speed_mps ?? null, units);
 
   return (
     <Shell>
-      <RouteMap route={candidate.feature} locate={false} variant="fullscreen" onReady={onMapReady} />
+      <RouteMap route={candidate.feature} guide={guideLine} locate={false} variant="fullscreen" onReady={onMapReady} />
 
       {/* Top bar: the next turn (D2), or the route title for routes without steps */}
       <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-3 p-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
-        {cue && !arrived ? (
+        {isOff ? (
+          <OffRouteBanner rejoin={rejoin} guide={guide} guideStatus={guideStatus} offer={offerGuide} onGuide={requestGuide} units={units} />
+        ) : cue && !arrived ? (
           <CueBanner cue={cue} units={units} />
         ) : (
           <div className="pointer-events-auto min-w-0 rounded-2xl border border-zinc-800 bg-zinc-950/85 px-3 py-2 shadow-lg shadow-black/40 backdrop-blur">
@@ -261,7 +349,7 @@ export function DriveScreen({ routeId, units = DEFAULT_UNITS }: DriveScreenProps
           aria-live="polite"
           className={cn(
             "rounded-2xl border bg-zinc-950/85 px-4 py-3 shadow-xl shadow-black/50 backdrop-blur",
-            offRoute ? "border-amber-400/60" : "border-zinc-800",
+            isOff ? "border-amber-400/60" : "border-zinc-800",
           )}
         >
           <div className="mb-2 flex items-center justify-between gap-3 text-[11px] text-zinc-400">
@@ -294,9 +382,7 @@ export function DriveScreen({ routeId, units = DEFAULT_UNITS }: DriveScreenProps
               <div className="text-right">
                 <div className="text-[11px] uppercase tracking-wider text-zinc-500">Speed</div>
                 <div className="text-2xl font-semibold tabular-nums text-zinc-50">{speedText}</div>
-                {offRoute && progress && (
-                  <div className="text-[11px] text-amber-200">off route · {Math.round(progress.off_route_m)} m</div>
-                )}
+                {isOff && <div className="text-[11px] text-amber-200">off route · {formatCueDistance(rejoin.straight_m, units)}</div>}
               </div>
             </div>
           )}
@@ -341,6 +427,51 @@ function CueBanner({ cue, units }: { cue: NonNullable<ReturnType<typeof nextCue>
             then {createElement(MANEUVER_ICONS[maneuverKind(cue.then.step)], { className: "size-3 shrink-0", "aria-hidden": true })}
             <span className="truncate">{primaryInstruction(cue.then.step)}</span>
           </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Off route: where the drive is, how far, and (after a while) an offer of a guide leg back. */
+function OffRouteBanner({
+  rejoin,
+  guide,
+  guideStatus,
+  offer,
+  onGuide,
+  units,
+}: {
+  rejoin: Rejoin;
+  guide: RejoinGuide | null;
+  guideStatus: GuideStatus;
+  offer: boolean;
+  onGuide: () => void;
+  units: DistanceUnit;
+}) {
+  return (
+    <div
+      role="alert"
+      className="pointer-events-auto flex min-w-0 flex-1 items-center gap-3 rounded-2xl border border-amber-400/60 bg-zinc-950/85 px-3 py-2.5 shadow-lg shadow-black/40 backdrop-blur"
+    >
+      <Undo2 className="size-10 shrink-0 text-amber-300" strokeWidth={2.5} aria-hidden="true" />
+      <div className="min-w-0 flex-1">
+        <div className="text-2xl font-semibold leading-tight text-amber-200">Off route</div>
+        <div className="truncate text-sm text-zinc-100">
+          {guide
+            ? `Follow the dashed line · ${formatCueDistance(guide.distance_m, units)} back to your drive`
+            : `${formatCueDistance(rejoin.straight_m, units)} from your drive · head back to the line`}
+        </div>
+        {offer && !guide && (
+          <button
+            type="button"
+            onClick={onGuide}
+            disabled={guideStatus === "loading"}
+            className="mt-1.5 flex h-9 items-center gap-2 rounded-full bg-amber-400 px-3 text-xs font-semibold text-zinc-950 hover:bg-amber-300 disabled:opacity-70"
+          >
+            {guideStatus === "loading" ? <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" /> : <Navigation className="size-3.5" aria-hidden="true" />}
+            {guideStatus === "loading" ? "Finding a way back…" : guideStatus === "error" ? "Couldn't find a way back · try again" : "Guide me back"}
+          </button>
         )}
       </div>
     </div>

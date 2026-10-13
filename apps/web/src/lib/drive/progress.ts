@@ -168,6 +168,21 @@ export function locateOnRoute(track: RouteTrack, fix: LngLat, previous: RoutePro
   return finish(track, best.segment, snapped, Math.sqrt(best.d2), best.along_m);
 }
 
+/**
+ * Nearest point on the route at or after `fromAlongM`: the re-join target for
+ * a driver who has left the line (D3). Unlike `locateOnRoute` it never looks
+ * at the part already driven, so a loop's start cannot capture someone who is
+ * most of the way round.
+ */
+export function locateAhead(track: RouteTrack, fix: LngLat, fromAlongM: number): RouteProgress | null {
+  const n = track.coords.length - 1;
+  if (n <= 0) return null;
+  const best = nearestInRange(track, fix, segmentAt(track, Math.max(0, fromAlongM)), n, null);
+  if (!best) return null;
+  const snapped = interpolate(track.coords[best.segment], track.coords[best.segment + 1], best.t);
+  return finish(track, best.segment, snapped, Math.sqrt(best.d2), Math.max(best.along_m, fromAlongM));
+}
+
 function finish(track: RouteTrack, segment: number, snapped: LngLat, offRouteM: number, alongM: number): RouteProgress {
   const fraction = track.length_m > 0 ? Math.min(1, Math.max(0, alongM / track.length_m)) : 1;
   // Mapbox's distance can differ slightly from the haversine line length;

@@ -43,6 +43,12 @@ export interface SimulationOptions {
   interval_ms?: number;
   /** Start this far along the route, metres (to test the end of a drive). */
   start_m?: number;
+  /**
+   * Leave the route between `start_m` and `start_m + length_m` along the
+   * line, shifted east by `offset_m` (ramped in and out), to test off-route
+   * handling (D3).
+   */
+  detour?: { start_m: number; length_m: number; offset_m: number };
 }
 
 const WATCH_OPTIONS: PositionOptions = { enableHighAccuracy: true, maximumAge: 0, timeout: 20_000 };
@@ -92,7 +98,7 @@ export function useDrivePosition(simulation: SimulationOptions | null = null): D
     const interval = simulation.interval_ms ?? 1000;
     let along = Math.min(track.length_m, Math.max(0, simulation.start_m ?? 0));
     const timer = window.setInterval(() => {
-      const position = pointAlong(track, along);
+      const position = detoured(pointAlong(track, along), along, simulation.detour);
       setState({
         status: "simulating",
         fix: { position, heading: bearingAlong(track, along), speed_mps, accuracy_m: 5, timestamp: Date.now() },
@@ -107,4 +113,14 @@ export function useDrivePosition(simulation: SimulationOptions | null = null): D
   if (!supported) return { status: "unavailable", fix: null, error: "This browser doesn't support location." };
   if (state.status === "idle") return { ...state, status: simulation ? "simulating" : "watching" };
   return state;
+}
+
+/** Shift a simulated fix east during the detour window, easing in and out over its first and last fifth. */
+function detoured(position: LngLat, alongM: number, detour: SimulationOptions["detour"]): LngLat {
+  if (!detour) return position;
+  const t = (alongM - detour.start_m) / detour.length_m;
+  if (t <= 0 || t >= 1) return position;
+  const ramp = Math.min(1, t / 0.2, (1 - t) / 0.2);
+  const metresPerDegLng = 111_320 * Math.cos((position[1] * Math.PI) / 180);
+  return [position[0] + (detour.offset_m * ramp) / metresPerDegLng, position[1]];
 }
