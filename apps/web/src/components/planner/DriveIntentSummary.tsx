@@ -372,6 +372,9 @@ export function DriveIntentSummary({
           Start drive
         </button>
       )}
+      {selected && onStartDrive && !isRouting && (
+        <p className="-mt-2 text-center text-[11px] text-zinc-500">Drives are logged anonymously to improve the routing.</p>
+      )}
 
       <button
         type="button"

@@ -115,6 +115,18 @@ Phase 1 delivered the AI parsing layer, the planner UI and the data model. Phase
 
 ## E. Persistence & social (foundations)
 
+- [x] **E0. Drive telemetry.** (Added 2026-10-13 at the user's request: nothing was collected before.)
+      `drive_sessions` (one per Start drive: candidate, the candidates offered and which was chosen,
+      the `DriveQuery`, units, device, simulated flag, outcome and completed fraction) and
+      `drive_events` (1 Hz fixes with accuracy / heading / speed / distance along / off-route
+      distance, cue changes, off-route enter / leave, guide requested / received / failed, end).
+      Anonymous `client_id` in localStorage; `user_id` attaches after E2. `POST /api/drives` opens a
+      session (idempotent on the client-generated id, so a reload keeps logging into the same one);
+      `POST /api/drives/[id]/events` appends batches of ≤ 500 and closes the session on an `end` event.
+      Browser side: `lib/telemetry/driveLogger.ts` over the pure `batcher.ts` (flush every 15 s or 60
+      events, `sendBeacon` on page hide, "abandoned" on pagehide without an explicit end). CI's schema
+      job smoke-tests the tables. Still to do before launch: consent copy beyond the one-line notice
+      under Start drive, a retention window, and a Supabase RLS policy once auth exists. (PR #19)
 - [ ] **E1. Save AI routes.** Insert into `routes` with `source = ai_generated`, `ai_query`,
       `ai_model`, `ai_prompt`, waypoints. Return the ID; "Build my route" becomes shareable.
 - [ ] **E2. Auth.** Minimal provider (Auth.js with GitHub/Google or Clerk); `users` row on first

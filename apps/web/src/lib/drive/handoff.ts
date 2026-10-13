@@ -7,14 +7,30 @@
  * browser-only and soft-fails: a blocked storage just means the drive page
  * reports the route as unavailable.
  */
-import type { Avoidance, RouteCandidate } from "@routes/shared";
+import { DriveQuerySchema, type Avoidance, type DriveCandidateSummary, type DriveQuery, type RouteCandidate } from "@routes/shared";
 
 const PREFIX = "routes:drive:";
 
-/** What the drive page needs: the candidate, plus the exclusions for a guide back onto it (D3). */
+/**
+ * What the drive page needs: the candidate, the exclusions for a guide back
+ * onto it (D3), and what the telemetry session records (the query, what the
+ * picker offered, and a session id generated here so a reload keeps logging
+ * into the same session).
+ */
 export interface DriveHandoff {
   candidate: RouteCandidate;
   avoid: Avoidance[];
+  session_id: string | null;
+  query: DriveQuery | null;
+  offered: DriveCandidateSummary[];
+  chosen_index: number;
+}
+
+export interface StashOptions {
+  query?: DriveQuery | null;
+  offered?: DriveCandidateSummary[];
+  chosen_index?: number;
+  session_id?: string | null;
 }
 
 /** The id used in the URL. Stable per planning session (e.g. "loop-45"). */
@@ -23,10 +39,17 @@ export function driveIdFor(candidate: RouteCandidate): string {
 }
 
 /** Store the candidate for the drive page; returns the id to navigate to, or null when storage is unavailable. */
-export function stashCandidate(candidate: RouteCandidate, avoid: readonly Avoidance[] = []): string | null {
+export function stashCandidate(candidate: RouteCandidate, avoid: readonly Avoidance[] = [], options: StashOptions = {}): string | null {
   const id = driveIdFor(candidate);
   try {
-    const handoff: DriveHandoff = { candidate, avoid: [...avoid] };
+    const handoff: DriveHandoff = {
+      candidate,
+      avoid: [...avoid],
+      session_id: options.session_id ?? null,
+      query: options.query ?? null,
+      offered: options.offered ?? [],
+      chosen_index: options.chosen_index ?? 0,
+    };
     window.sessionStorage.setItem(PREFIX + id, JSON.stringify(handoff));
     return id;
   } catch {
@@ -55,11 +78,16 @@ export function parseStashedHandoff(raw: string | null): DriveHandoff | null {
     const wrapped = typeof parsed === "object" && parsed !== null && "candidate" in parsed;
     const candidate: unknown = wrapped ? (parsed as { candidate: unknown }).candidate : parsed;
     if (!isCandidate(candidate)) return null;
-    const avoid = wrapped ? (parsed as { avoid?: unknown }).avoid : [];
+    const extra = wrapped ? (parsed as Partial<Record<keyof DriveHandoff, unknown>>) : {};
+    const query = DriveQuerySchema.safeParse(extra.query);
     return {
       // Candidates stashed before D2 carry no steps; treat them as community-style routes.
       candidate: { ...candidate, steps: Array.isArray(candidate.steps) ? candidate.steps : [] },
-      avoid: Array.isArray(avoid) ? (avoid.filter((a) => typeof a === "string") as Avoidance[]) : [],
+      avoid: Array.isArray(extra.avoid) ? (extra.avoid.filter((a) => typeof a === "string") as Avoidance[]) : [],
+      session_id: typeof extra.session_id === "string" ? extra.session_id : null,
+      query: query.success ? query.data : null,
+      offered: Array.isArray(extra.offered) ? (extra.offered as DriveCandidateSummary[]) : [],
+      chosen_index: typeof extra.chosen_index === "number" ? extra.chosen_index : 0,
     };
   } catch {
     return null;

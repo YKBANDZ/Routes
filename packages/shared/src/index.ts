@@ -9,4 +9,5 @@ export * from "./drive-query";
 export * from "./geo";
 export * from "./routes";
 export * from "./smart-tags";
+export * from "./telemetry";
 export * from "./units";

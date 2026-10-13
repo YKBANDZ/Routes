@@ -21,6 +21,8 @@ import type { DriveQuery, RouteCandidate } from "@routes/shared";
 import { useDrivePlanner } from "@/hooks/useDrivePlanner";
 import { useRoutePlanner } from "@/hooks/useRoutePlanner";
 import { stashCandidate } from "@/lib/drive/handoff";
+import { summariseCandidate } from "@/lib/telemetry/batcher";
+import { newSessionId } from "@/lib/telemetry/driveLogger";
 import { cn } from "@/lib/utils/cn";
 import { DriveIntentSummary } from "./DriveIntentSummary";
 import { SmartTagBar } from "./SmartTagBar";
@@ -47,13 +49,16 @@ export function AIDrivePlanner() {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const isLoading = state.status === "loading";
 
-  // Hand the chosen candidate to the drive screen (D1) via sessionStorage.
+  // Hand the chosen candidate to the drive screen (D1) via sessionStorage,
+  // with what the telemetry session records about this choice.
   const startDrive = useCallback(
     (candidate: RouteCandidate, query: DriveQuery) => {
-      const id = stashCandidate(candidate, query.avoid);
+      const offered = routing.candidates.map(summariseCandidate);
+      const chosen = Math.max(0, routing.candidates.indexOf(candidate));
+      const id = stashCandidate(candidate, query.avoid, { query, offered, chosen_index: chosen, session_id: newSessionId() });
       if (id) router.push(`/drive/${encodeURIComponent(id)}`);
     },
-    [router],
+    [router, routing.candidates],
   );
 
   // Starting over clears both stages; a new parse also drops stale routes.

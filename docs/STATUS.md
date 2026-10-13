@@ -6,8 +6,8 @@ Last updated: 2026-10-12. Update this file at the end of every session (see `CLA
 
 Phase 1 complete. Phase 2 sections A (infrastructure), B (Mapbox) and C (curation engine:
 scorer, community lookup, curate endpoint with AI blurbs, clarifying-question loop) are
-complete, and section D (drive screen, turn cues, off-route handling) is built. All merged
-into `develop` via PRs #1–#18 with green CI. The first real drive happened on 2026-10-13
+complete, section D (drive screen, turn cues, off-route handling) is built, and drive
+telemetry (E0) records every drive. All merged into `develop` via PRs #1–#19 with green CI. The first real drive happened on 2026-10-13
 (web app on a phone through a Cloudflare tunnel): map and position tracked in real time;
 cue advancement and the off-route note were not confirmed by eye (see ISSUES.md #16). `main` still holds only the initial scaffold; promote `develop` →
 `main` once a route has been driven for real with D1–D3.
@@ -49,7 +49,13 @@ cue advancement and the off-route note were not confirmed by eye (see ISSUES.md 
    Desk testing: append `?sim=1&speed=25` (m/s, optional `&from=<metres>`,
    `&detour=<start>,<length>,<offset>` in metres, negative offset = west) to the drive URL
    in development to play a fake GPS along, and off, the route.
-5. `GET /api/health` reports ai / db / maps status (all green with current `.env.local`).
+5. Drive telemetry (E0): every Start drive opens a `drive_sessions` row (anonymous
+   `client_id`, candidate, offered candidates, query, device, `simulated`) and streams
+   `drive_events` (1 Hz fixes, cues, off-route, guide, end) through `POST /api/drives` and
+   `POST /api/drives/[id]/events`. Simulated drives are flagged, so filter
+   `simulated = false` for real data. Read it with SQL on Supabase, e.g.
+   `SELECT outcome, count(*) FROM drive_sessions WHERE NOT simulated GROUP BY 1`.
+6. `GET /api/health` reports ai / db / maps status (all green with current `.env.local`).
 
 ### Curation scorer (C1, `apps/web/src/lib/curation/score.ts`)
 
@@ -86,33 +92,24 @@ on a physical phone. Map, routing and the recorder are not in the mobile app yet
 
 ## In progress
 
-Nothing mid-flight. `develop` is clean at the merge of PR #18 (D3).
+Nothing mid-flight. `develop` is clean at the merge of PR #19 (E0 telemetry).
 
 ## Next, in order (see `docs/PHASE_2.md` for detail)
 
 1. **Second real drive** with D2 + D3 on the phone (ISSUES.md #16): confirm cues flip at
    the right moment, leave the route on purpose and watch the off-route banner, the dashed
    line and "Guide me back". Tune `OFF_ROUTE_M` / `CUE_PASSED_M` from that.
-2. **Drive telemetry (new, user asked 2026-10-13)**: nothing is collected today. Proposed
-   as the first part of section E: a `drive_sessions` row per Start drive (candidate id,
-   the `DriveQuery`, which candidates were offered and which chosen, device, started /
-   ended, completed or abandoned at what fraction) plus a compact `drive_events` log
-   (1 Hz fixes with accuracy / heading / speed / `along_m` / `off_route_m`, cue changes,
-   off-route enter / leave, guide requests). Anonymous session id before auth, attached
-   to the user after E2; keep location data only with explicit consent and a retention
-   window. The Phase 3 recorder (`drive_recordings` / `recording_points`) is the
-   user-facing cousin and should share the point format.
-3. **E persistence + auth**: save routes (`routes` table with `ai_query`, the
+2. **E persistence + auth**: save routes (`routes` table with `ai_query`, the
    `RouteMetrics`, the blurb and the steps), Supabase sign-in (Google, Apple, email),
    JWT verification on API routes, explore feed v0. Replaces the sessionStorage handoff
-   with a real id.
-4. Mobile parity: map + routing + clarifying loop in the Plan tab (show `score`, blurb and
+   with a real id. Attach `drive_sessions.user_id` on sign-in and add RLS.
+3. Mobile parity: map + routing + clarifying loop in the Plan tab (show `score`, blurb and
    the Community badge), then the drive screen with cues and off-route, and the Phase 3
    recorder.
-5. Deferred from C3 (see ISSUES.md #1, #3, #13): `driving-traffic` profile for the final
+4. Deferred from C3 (see ISSUES.md #1, #3, #13): `driving-traffic` profile for the final
    candidates so flow sees congestion; map-match stored community routes to recover
    annotations (which would also give them steps for D2).
-6. Promote `develop` → `main` once the second real drive is clean.
+5. Promote `develop` → `main` once the second real drive is clean.
 
 ## Known issues
 
