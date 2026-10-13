@@ -58,6 +58,8 @@ import {
   type Rejoin,
 } from "@/lib/drive/offroute";
 import { buildTrack, locateOnRoute, pickHeading, type RouteProgress } from "@/lib/drive/progress";
+import { summariseCandidate } from "@/lib/telemetry/batcher";
+import { DriveLogger, describeDevice, getClientId, newSessionId } from "@/lib/telemetry/driveLogger";
 import { cn } from "@/lib/utils/cn";
 
 /** Camera while following: close enough to read the next bend, tilted so the road ahead fills the screen. */
@@ -183,6 +185,54 @@ export function DriveScreen({ routeId, units = DEFAULT_UNITS }: DriveScreenProps
   const [guideStatus, setGuideStatus] = useState<GuideStatus>("idle");
   const guideRequestRef = useRef(0);
 
+  // Derived before the early returns below so the effects that log them can live here.
+  // Before the first fix the driver is at the start, so the depart cue shows.
+  const cue = cues.length > 0 ? nextCue(cues, progress?.along_m ?? 0) : null;
+  const arrived = progress !== null && progress.remaining_m <= ARRIVED_WITHIN_M && progress.fraction > 0.9;
+
+  // --- Telemetry: one session per drive, events batched to /api/drives ------------
+  const loggerRef = useRef<DriveLogger | null>(null);
+  const simulated = simulation !== null;
+  useEffect(() => {
+    if (!handoff || !track) return;
+    const candidate = handoff.candidate;
+    const logger = new DriveLogger(
+      {
+        id: handoff.session_id ?? newSessionId(),
+        client_id: getClientId(),
+        candidate: summariseCandidate(candidate),
+        offered: handoff.offered,
+        chosen_index: handoff.chosen_index,
+        query: handoff.query,
+        units,
+        simulated,
+        device: describeDevice(),
+        started_at: Date.now(),
+      },
+      { completedFraction: () => progressRef.current?.fraction ?? null },
+    );
+    loggerRef.current = logger;
+    logger.begin();
+    return () => {
+      logger.dispose();
+      if (loggerRef.current === logger) loggerRef.current = null;
+    };
+  }, [handoff, track, units, simulated]);
+
+  // Cue changes and arrival are logged from their derived values.
+  const cueIndex = cue?.cue.index ?? null;
+  const cueType = cue?.cue.step.maneuver_type ?? null;
+  const cueDistance = cue?.distance_m ?? null;
+  useEffect(() => {
+    if (cueIndex === null || cueType === null || cueDistance === null) return;
+    loggerRef.current?.log({ kind: "cue", t: Date.now(), index: cueIndex, maneuver_type: cueType, distance_m: Math.round(cueDistance) });
+    // Only a change of cue is an event; the distance at that moment is a detail.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cueIndex]);
+  useEffect(() => {
+    if (arrived) loggerRef.current?.end("arrived", 1);
+  }, [arrived]);
+
   const fix = position.fix;
   useEffect(() => {
     if (!fix || !track) return;
@@ -205,6 +255,23 @@ export function DriveScreen({ routeId, units = DEFAULT_UNITS }: DriveScreenProps
         setGuideStatus("idle");
         guideRequestRef.current += 1; // drop any guide still in flight
       }
+    }
+
+    const logger = loggerRef.current;
+    if (logger) {
+      if (state.status === "off" && !wasOff) logger.log({ kind: "off_route", t: fix.timestamp, off_m: Math.round(snapped?.off_route_m ?? 0) });
+      if (wasOff && state.status !== "off") logger.log({ kind: "on_route", t: fix.timestamp, away_ms: Math.max(0, fix.timestamp - (offRouteRef.current.drifting_since ?? fix.timestamp)) });
+      logger.fix({
+        kind: "fix",
+        t: fix.timestamp,
+        lng: fix.position[0],
+        lat: fix.position[1],
+        acc: fix.accuracy_m,
+        hdg: fix.heading,
+        spd: fix.speed_mps,
+        along: state.status === "off" ? null : (snapped?.along_m ?? null),
+        off: snapped?.off_route_m ?? null,
+      });
     }
 
     const h = pickHeading(fix, lastFixRef.current?.position ?? null, headingRef.current);
@@ -235,6 +302,7 @@ export function DriveScreen({ routeId, units = DEFAULT_UNITS }: DriveScreenProps
     if (!from || !to || !handoff) return;
     const id = ++guideRequestRef.current;
     setGuideStatus("loading");
+    loggerRef.current?.log({ kind: "guide_requested", t: Date.now(), straight_m: Math.round(rejoin.straight_m) });
     try {
       const response = await fetch("/api/routes/rejoin", {
         method: "POST",
@@ -246,18 +314,26 @@ export function DriveScreen({ routeId, units = DEFAULT_UNITS }: DriveScreenProps
       if (payload.ok) {
         setGuide(payload.guide);
         setGuideStatus("idle");
+        loggerRef.current?.log({ kind: "guide_received", t: Date.now(), distance_m: Math.round(payload.guide.distance_m), duration_s: Math.round(payload.guide.duration_s) });
       } else {
         setGuideStatus("error");
+        loggerRef.current?.log({ kind: "guide_failed", t: Date.now(), code: payload.error.code });
       }
     } catch {
-      if (id === guideRequestRef.current) setGuideStatus("error");
+      if (id === guideRequestRef.current) {
+        setGuideStatus("error");
+        loggerRef.current?.log({ kind: "guide_failed", t: Date.now(), code: "network" });
+      }
     }
   }, [rejoin, handoff]);
 
   // --- Keep the screen awake while driving ---------------------------------------
   useWakeLock(load.kind === "ready");
 
-  const endDrive = useCallback(() => router.push("/"), [router]);
+  const endDrive = useCallback(() => {
+    loggerRef.current?.end("ended", progressRef.current?.fraction ?? null);
+    router.push("/");
+  }, [router]);
 
   // --- Render -------------------------------------------------------------------
   if (load.kind === "loading") {
@@ -285,9 +361,6 @@ export function DriveScreen({ routeId, units = DEFAULT_UNITS }: DriveScreenProps
   }
 
   const title = candidate.community?.title ?? candidate.feature.properties.title;
-  // Before the first fix the driver is at the start, so the depart cue shows.
-  const cue = cues.length > 0 ? nextCue(cues, progress?.along_m ?? 0) : null;
-  const arrived = progress !== null && progress.remaining_m <= ARRIVED_WITHIN_M && progress.fraction > 0.9;
   const isOff = offRoute.status === "off" && rejoin !== null && fix !== null;
   // Straight dashed line to the rejoin point until a guide leg has been fetched.
   const guideLine: LineStringGeometry | null = isOff

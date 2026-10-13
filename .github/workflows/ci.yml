@@ -67,6 +67,29 @@ jobs:
           SELECT count(*) AS candidates
           FROM find_candidate_routes(ST_SetSRID(ST_MakePoint(-0.15, 50.82), 4326), 2000);
           SQL
+      - name: Drive telemetry tables
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          -- Mirrors apps/web/src/lib/db/drives.ts: open a session, append a batch, close it.
+          INSERT INTO drive_sessions (id, client_id, candidate_id, source, distance_m, duration_s, offered, started_at)
+          VALUES ('7c9e6679-7425-40de-944b-e07fc1f90ae7', '7c9e6679-7425-40de-944b-e07fc1f90ae8', 'loop-45', 'generated', 30000, 3600, '[]', now())
+          ON CONFLICT (id) DO NOTHING;
+          INSERT INTO drive_sessions (id, client_id, candidate_id, source, distance_m, duration_s, offered, started_at)
+          VALUES ('7c9e6679-7425-40de-944b-e07fc1f90ae7', '7c9e6679-7425-40de-944b-e07fc1f90ae8', 'loop-45', 'generated', 30000, 3600, '[]', now())
+          ON CONFLICT (id) DO NOTHING; -- idempotent reopen
+          INSERT INTO drive_events (session_id, recorded_at, kind, lng, lat, accuracy_m, heading_deg, speed_mps, along_m, off_route_m, data) VALUES
+            ('7c9e6679-7425-40de-944b-e07fc1f90ae7', now(), 'fix', -0.1144, 50.9216, 5, 270, 20, 120, 3, NULL),
+            ('7c9e6679-7425-40de-944b-e07fc1f90ae7', now(), 'cue', NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"index":1,"maneuver_type":"turn","distance_m":300}'),
+            ('7c9e6679-7425-40de-944b-e07fc1f90ae7', now(), 'end', NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"outcome":"ended","completed_fraction":0.4}');
+          UPDATE drive_sessions SET ended_at = now(), outcome = 'ended', completed_fraction = 0.4
+           WHERE id = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
+          SELECT kind, ST_AsText(point) AS point FROM drive_events ORDER BY id;
+          DO $$
+          BEGIN
+            IF (SELECT count(*) FROM drive_sessions) <> 1 THEN RAISE EXCEPTION 'expected one drive session'; END IF;
+            IF (SELECT point IS NULL FROM drive_events WHERE kind = 'fix') THEN RAISE EXCEPTION 'fix point should be derived from lng/lat'; END IF;
+          END $$;
+          SQL
       - name: Seed community routes
         run: npm run db:seed && npm run db:seed # second run must be a no-op
       - name: Community lookup (the planner's query, C2)
