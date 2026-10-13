@@ -6,8 +6,10 @@ Last updated: 2026-10-12. Update this file at the end of every session (see `CLA
 
 Phase 1 complete. Phase 2 sections A (infrastructure), B (Mapbox) and C (curation engine:
 scorer, community lookup, curate endpoint with AI blurbs, clarifying-question loop) are
-complete, and D1 (the active drive screen) and D2 (turn cues) are built. All merged into
-`develop` via PRs #1–#17 with green CI. `main` still holds only the initial scaffold; promote `develop` →
+complete, and section D (drive screen, turn cues, off-route handling) is built. All merged
+into `develop` via PRs #1–#18 with green CI. The first real drive happened on 2026-10-13
+(web app on a phone through a Cloudflare tunnel): map and position tracked in real time;
+cue advancement and the off-route note were not confirmed by eye (see ISSUES.md #16). `main` still holds only the initial scaffold; promote `develop` →
 `main` once a route has been driven for real with D1–D3.
 
 ### Working end to end today (web, `npm run dev`, http://localhost:3000)
@@ -39,8 +41,14 @@ complete, and D1 (the active drive screen) and D2 (turn cues) are built. All mer
    maneuver icon, "200 yd" / "0.4 mi" / "now", the instruction and a "then …" line when the
    next turn is within 300 m; via-point arrive/depart pairs are dropped; community routes
    (no steps) say "follow the line".
-   Desk testing: append `?sim=1&speed=25` (m/s, optional `&from=<metres>`) to the drive URL
-   in development to play a fake GPS along the route. Real GPS not yet driven (ISSUES.md #16).
+   Off route (D3): more than 60 m from the line for 10 s → amber "Off route · 350 yd from
+   your drive" banner, countdown and cues frozen at the last on-route point, dashed line to
+   the nearest point on the route ahead; after 60 s or 1 km, "Guide me back" fetches one
+   Directions leg (`/api/routes/rejoin`, honouring `avoid`) as the dashed guide. The planned
+   route is never replaced. Back within 30 m of the line clears it all.
+   Desk testing: append `?sim=1&speed=25` (m/s, optional `&from=<metres>`,
+   `&detour=<start>,<length>,<offset>` in metres, negative offset = west) to the drive URL
+   in development to play a fake GPS along, and off, the route.
 5. `GET /api/health` reports ai / db / maps status (all green with current `.env.local`).
 
 ### Curation scorer (C1, `apps/web/src/lib/curation/score.ts`)
@@ -78,30 +86,33 @@ on a physical phone. Map, routing and the recorder are not in the mobile app yet
 
 ## In progress
 
-Nothing mid-flight. `develop` is clean at the merge of PR #17 (D2).
+Nothing mid-flight. `develop` is clean at the merge of PR #18 (D3).
 
 ## Next, in order (see `docs/PHASE_2.md` for detail)
 
-1. **D3 off-route detection**: `progress.off_route_m > 60` for 10 s → request a new
-   route from the current position back onto the remaining route and swap the track and
-   cues. Pieces in place: the panel already shows the off-route distance; `RouteCandidate`
-   carries `origin`, `heading_deg` and `steps`, and the next cue's `location` is the natural
-   re-join target (route from the fix to the next maneuver point, then splice the untouched
-   remainder of the line and steps after it). Needs a small server endpoint
-   (`POST /api/routes/reroute` → `getDirections([fix, nextManeuver])`, honouring the
-   query's `avoid`), a 10-second debounce in `DriveScreen`, and a way to rebuild `track`
-   and `cues` from the spliced geometry (`buildTrack` / `buildCues` are pure; the stashed
-   candidate can be rewritten so a reload keeps the new line).
-2. **E persistence + auth**: save routes (`routes` table with `ai_query`, the
-   `RouteMetrics`, the blurb and now the steps), Supabase sign-in (Google, Apple, email),
+1. **Second real drive** with D2 + D3 on the phone (ISSUES.md #16): confirm cues flip at
+   the right moment, leave the route on purpose and watch the off-route banner, the dashed
+   line and "Guide me back". Tune `OFF_ROUTE_M` / `CUE_PASSED_M` from that.
+2. **Drive telemetry (new, user asked 2026-10-13)**: nothing is collected today. Proposed
+   as the first part of section E: a `drive_sessions` row per Start drive (candidate id,
+   the `DriveQuery`, which candidates were offered and which chosen, device, started /
+   ended, completed or abandoned at what fraction) plus a compact `drive_events` log
+   (1 Hz fixes with accuracy / heading / speed / `along_m` / `off_route_m`, cue changes,
+   off-route enter / leave, guide requests). Anonymous session id before auth, attached
+   to the user after E2; keep location data only with explicit consent and a retention
+   window. The Phase 3 recorder (`drive_recordings` / `recording_points`) is the
+   user-facing cousin and should share the point format.
+3. **E persistence + auth**: save routes (`routes` table with `ai_query`, the
+   `RouteMetrics`, the blurb and the steps), Supabase sign-in (Google, Apple, email),
    JWT verification on API routes, explore feed v0. Replaces the sessionStorage handoff
    with a real id.
-3. Mobile parity: map + routing + clarifying loop in the Plan tab (show `score`, blurb and
-   the Community badge), then the drive screen with cues, and the Phase 3 recorder.
-4. Deferred from C3 (see ISSUES.md #1, #3, #13): `driving-traffic` profile for the final
+4. Mobile parity: map + routing + clarifying loop in the Plan tab (show `score`, blurb and
+   the Community badge), then the drive screen with cues and off-route, and the Phase 3
+   recorder.
+5. Deferred from C3 (see ISSUES.md #1, #3, #13): `driving-traffic` profile for the final
    candidates so flow sees congestion; map-match stored community routes to recover
    annotations (which would also give them steps for D2).
-5. Promote `develop` → `main` once a route has been driven for real with D1–D3.
+6. Promote `develop` → `main` once the second real drive is clean.
 
 ## Known issues
 

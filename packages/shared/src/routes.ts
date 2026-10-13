@@ -5,8 +5,8 @@
 import { z } from "zod";
 
 import type { RoadClass, RouteScore } from "./curation";
-import { DriveQuerySchema } from "./drive-query";
-import type { LngLat, RouteFeature } from "./geo";
+import { AVOIDANCES, DriveQuerySchema } from "./drive-query";
+import type { LineStringGeometry, LngLat, RouteFeature } from "./geo";
 
 /**
  * One navigation step of a route (Mapbox Directions `steps`, normalised).
@@ -107,6 +107,31 @@ export interface PlanRoutesMeta {
 export type PlanRoutesResponse =
   | { ok: true; candidates: RouteCandidate[]; meta: PlanRoutesMeta }
   | { ok: false; error: { code: PlanRoutesErrorCode; message: string } };
+
+/**
+ * Body of POST /api/routes/rejoin (Phase 2 D3): a short leg from where the
+ * driver is back onto the planned route. The planned route is never replaced;
+ * this is a guide drawn beside it.
+ */
+export const RejoinRequestSchema = z.object({
+  /** The driver's current position. */
+  from: LngLatSchema,
+  /** The point on the planned route to rejoin at. */
+  to: LngLatSchema,
+  /** The drive's exclusions, so the guide does not use a road the driver asked to avoid. */
+  avoid: z.array(z.enum(AVOIDANCES)).max(10).default([]),
+});
+export type RejoinRequest = z.infer<typeof RejoinRequestSchema>;
+
+export interface RejoinGuide {
+  geometry: LineStringGeometry;
+  distance_m: number;
+  duration_s: number;
+}
+
+export type RejoinResponse =
+  | { ok: true; guide: RejoinGuide }
+  | { ok: false; error: { code: Extract<PlanRoutesErrorCode, "invalid_request" | "no_route" | "maps_unconfigured" | "upstream_error">; message: string } };
 
 /** Body of POST /api/routes/curate: identical to the planner's. */
 export const CurateRoutesRequestSchema = PlanRoutesRequestSchema;

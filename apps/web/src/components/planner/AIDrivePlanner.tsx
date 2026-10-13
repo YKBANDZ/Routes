@@ -16,7 +16,7 @@ import { CircleAlert, LoaderCircle, RotateCcw, Send, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, type KeyboardEvent } from "react";
 
-import type { RouteCandidate } from "@routes/shared";
+import type { DriveQuery, RouteCandidate } from "@routes/shared";
 
 import { useDrivePlanner } from "@/hooks/useDrivePlanner";
 import { useRoutePlanner } from "@/hooks/useRoutePlanner";
@@ -49,8 +49,8 @@ export function AIDrivePlanner() {
 
   // Hand the chosen candidate to the drive screen (D1) via sessionStorage.
   const startDrive = useCallback(
-    (candidate: RouteCandidate) => {
-      const id = stashCandidate(candidate);
+    (candidate: RouteCandidate, query: DriveQuery) => {
+      const id = stashCandidate(candidate, query.avoid);
       if (id) router.push(`/drive/${encodeURIComponent(id)}`);
     },
     [router],

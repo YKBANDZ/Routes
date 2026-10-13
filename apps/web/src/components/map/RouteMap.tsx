@@ -11,7 +11,7 @@
  *   it. With no route it centres on the driver (GeolocateControl) or the UK.
  * - The public token comes from NEXT_PUBLIC_MAPBOX_TOKEN, inlined at build.
  */
-import { UK_CENTER, UK_DEFAULT_ZOOM, bboxOf, type RouteFeature } from "@routes/shared";
+import { UK_CENTER, UK_DEFAULT_ZOOM, bboxOf, type LineStringGeometry, type RouteFeature } from "@routes/shared";
 import type { FeatureCollection } from "geojson";
 import type { Map as MapboxMap } from "mapbox-gl";
 import { useEffect, useRef, useState } from "react";
@@ -23,10 +23,14 @@ import "mapbox-gl/dist/mapbox-gl.css";
 const ROUTE_SOURCE = "route";
 const ROUTE_CASING_LAYER = "route-casing";
 const ROUTE_LINE_LAYER = "route-line";
+const GUIDE_SOURCE = "guide";
+const GUIDE_LINE_LAYER = "guide-line";
 
 export interface RouteMapProps {
   /** Route to draw, or null for an empty map. */
   route?: RouteFeature | null;
+  /** A secondary dashed line (D3: the way back onto the route), or null for none. Never fits the view. */
+  guide?: LineStringGeometry | null;
   /** Show the "locate me" control and centre on the driver when no route is given. */
   locate?: boolean;
   /**
@@ -46,7 +50,7 @@ type MapState = "loading" | "ready" | "missing-token" | "error";
 /** Inlined at build time by Next; undefined means the map cannot load. */
 const MAPBOX_TOKEN = process.env.NEXT_PUBLIC_MAPBOX_TOKEN;
 
-export function RouteMap({ route = null, locate = true, variant = "card", className, onReady }: RouteMapProps) {
+export function RouteMap({ route = null, guide = null, locate = true, variant = "card", className, onReady }: RouteMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapboxMap | null>(null);
   const [state, setState] = useState<MapState>(() => (MAPBOX_TOKEN ? "loading" : "missing-token"));
@@ -112,6 +116,14 @@ export function RouteMap({ route = null, locate = true, variant = "card", classN
           layout: { "line-cap": "round", "line-join": "round" },
           paint: { "line-color": "#fbbf24", "line-width": 5 },
         });
+        map.addSource(GUIDE_SOURCE, { type: "geojson", data: emptyCollection() });
+        map.addLayer({
+          id: GUIDE_LINE_LAYER,
+          type: "line",
+          source: GUIDE_SOURCE,
+          layout: { "line-cap": "round", "line-join": "round" },
+          paint: { "line-color": "#fde68a", "line-width": 4, "line-dasharray": [1.5, 2] },
+        });
         setState("ready");
         onReadyRef.current?.(map);
       });
@@ -156,6 +168,17 @@ export function RouteMap({ route = null, locate = true, variant = "card", classN
       );
     }
   }, [route, state]);
+
+  // The guide line is drawn where it is; the camera is the caller's business.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || state !== "ready") return;
+    const source = map.getSource(GUIDE_SOURCE);
+    if (!source || source.type !== "geojson") return;
+    source.setData(
+      guide ? { type: "FeatureCollection", features: [{ type: "Feature", geometry: guide, properties: {} }] } : emptyCollection(),
+    );
+  }, [guide, state]);
 
   return (
     <div

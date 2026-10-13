@@ -7,9 +7,15 @@
  * browser-only and soft-fails: a blocked storage just means the drive page
  * reports the route as unavailable.
  */
-import type { RouteCandidate } from "@routes/shared";
+import type { Avoidance, RouteCandidate } from "@routes/shared";
 
 const PREFIX = "routes:drive:";
+
+/** What the drive page needs: the candidate, plus the exclusions for a guide back onto it (D3). */
+export interface DriveHandoff {
+  candidate: RouteCandidate;
+  avoid: Avoidance[];
+}
 
 /** The id used in the URL. Stable per planning session (e.g. "loop-45"). */
 export function driveIdFor(candidate: RouteCandidate): string {
@@ -17,10 +23,11 @@ export function driveIdFor(candidate: RouteCandidate): string {
 }
 
 /** Store the candidate for the drive page; returns the id to navigate to, or null when storage is unavailable. */
-export function stashCandidate(candidate: RouteCandidate): string | null {
+export function stashCandidate(candidate: RouteCandidate, avoid: readonly Avoidance[] = []): string | null {
   const id = driveIdFor(candidate);
   try {
-    window.sessionStorage.setItem(PREFIX + id, JSON.stringify(candidate));
+    const handoff: DriveHandoff = { candidate, avoid: [...avoid] };
+    window.sessionStorage.setItem(PREFIX + id, JSON.stringify(handoff));
     return id;
   } catch {
     return null;
@@ -40,22 +47,28 @@ export function readStashedCandidate(id: string): string | null {
   }
 }
 
-/** Parse a stored candidate, or null when it is unreadable. */
-export function parseStashedCandidate(raw: string | null): RouteCandidate | null {
+/** Parse a stored handoff, or null when it is unreadable. Accepts the pre-D3 shape (a bare candidate). */
+export function parseStashedHandoff(raw: string | null): DriveHandoff | null {
   if (!raw) return null;
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (!isCandidate(parsed)) return null;
-    // Candidates stashed before D2 carry no steps; treat them as community-style routes.
-    return { ...parsed, steps: Array.isArray(parsed.steps) ? parsed.steps : [] };
+    const wrapped = typeof parsed === "object" && parsed !== null && "candidate" in parsed;
+    const candidate: unknown = wrapped ? (parsed as { candidate: unknown }).candidate : parsed;
+    if (!isCandidate(candidate)) return null;
+    const avoid = wrapped ? (parsed as { avoid?: unknown }).avoid : [];
+    return {
+      // Candidates stashed before D2 carry no steps; treat them as community-style routes.
+      candidate: { ...candidate, steps: Array.isArray(candidate.steps) ? candidate.steps : [] },
+      avoid: Array.isArray(avoid) ? (avoid.filter((a) => typeof a === "string") as Avoidance[]) : [],
+    };
   } catch {
     return null;
   }
 }
 
-/** Load a stashed candidate, or null when it is missing or unreadable. */
-export function loadCandidate(id: string): RouteCandidate | null {
-  return parseStashedCandidate(readStashedCandidate(id));
+/** Load a stashed handoff, or null when it is missing or unreadable. */
+export function loadHandoff(id: string): DriveHandoff | null {
+  return parseStashedHandoff(readStashedCandidate(id));
 }
 
 function isCandidate(value: unknown): value is RouteCandidate {

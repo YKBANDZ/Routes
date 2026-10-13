@@ -102,8 +102,16 @@ Phase 1 delivered the AI parsing layer, the planner UI and the data model. Phase
       first maneuver not yet passed (15 m past = done) with a "then …" cue when the next one is within
       300 m. `DriveScreen` shows it as a top banner: maneuver icon, sat-nav distance ("200 yd", "0.4 mi",
       "now"), instruction, "then" line; routes without steps say "follow the line". (PR #17)
-- [ ] **D3. Off-route detection.** Distance from snapped position to route line > 60 m for 10 s →
-      re-request Directions from current position to next waypoint.
+- [x] **D3. Off-route: back on track, not re-routing.** Product decision (2026-10-13, after the first
+      real drive): leaving the curated drive never replaces it. `lib/drive/offroute.ts` (pure, 8 tests):
+      > 60 m from the line for 10 s → "off" (hysteresis: back on at ≤ 30 m); the rejoin target is the
+      nearest point on the route *ahead* of the last on-route position (`locateAhead`), never a part
+      already driven. `DriveScreen`: amber "Off route · 350 yd from your drive" banner replaces the cue,
+      the countdown and cues freeze at the last on-route position, a dashed line is drawn from the car
+      to the rejoin point, and after 60 s off or ≥ 1 km away a "Guide me back" button fetches one short
+      Directions leg (`POST /api/routes/rejoin`, honouring the drive's `avoid`) drawn as the dashed
+      guide. Everything clears when the driver is back on the line. The handoff now carries `avoid`.
+      Simulator: `&detour=<start m>,<length m>,<offset m>` (negative = west). (PR #18)
 
 ## E. Persistence & social (foundations)
 

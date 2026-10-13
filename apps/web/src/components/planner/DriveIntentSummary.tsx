@@ -50,8 +50,8 @@ export interface DriveIntentSummaryProps {
   onSelectCandidate?: (index: number) => void;
   /** Kicks off geolocation + /api/routes/plan. Omit to render the button disabled. */
   onBuildRoute?: (query: DriveQuery) => void;
-  /** Opens the active drive screen for the selected candidate (D1). Omit to hide the button. */
-  onStartDrive?: (candidate: RouteCandidate) => void;
+  /** Opens the active drive screen for the selected candidate (D1), with the query's exclusions for the guide back (D3). Omit to hide the button. */
+  onStartDrive?: (candidate: RouteCandidate, query: DriveQuery) => void;
 }
 
 /** "winding_country_lanes" → "winding country lanes" */
@@ -365,7 +365,7 @@ export function DriveIntentSummary({
       {selected && onStartDrive && !isRouting && (
         <button
           type="button"
-          onClick={() => onStartDrive(selected)}
+          onClick={() => onStartDrive(selected, query)}
           className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-amber-400 text-sm font-semibold text-zinc-950 transition-colors hover:bg-amber-300"
         >
           <Navigation className="size-4" aria-hidden="true" />
