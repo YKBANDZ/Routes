@@ -41,6 +41,8 @@ export interface SimulationOptions {
   speed_mps: number;
   /** Interval between fixes, milliseconds. */
   interval_ms?: number;
+  /** Start this far along the route, metres (to test the end of a drive). */
+  start_m?: number;
 }
 
 const WATCH_OPTIONS: PositionOptions = { enableHighAccuracy: true, maximumAge: 0, timeout: 20_000 };
@@ -88,7 +90,7 @@ export function useDrivePosition(simulation: SimulationOptions | null = null): D
     if (!simulation) return;
     const { track, speed_mps } = simulation;
     const interval = simulation.interval_ms ?? 1000;
-    let along = 0;
+    let along = Math.min(track.length_m, Math.max(0, simulation.start_m ?? 0));
     const timer = window.setInterval(() => {
       const position = pointAlong(track, along);
       setState({

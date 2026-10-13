@@ -9,18 +9,34 @@
  * sessionStorage (lib/drive/handoff.ts); every fix is snapped to the route
  * by lib/drive/progress.ts, which D2 (turn cues) and D3 (off-route) build on.
  *
- * Dev aid: `?sim=1` (optionally `&speed=<m/s>`) plays a fake GPS along the
- * route so the screen can be exercised without a car. Development builds only.
+ * Dev aid: `?sim=1` (optionally `&speed=<m/s>&from=<metres along>`) plays a
+ * fake GPS along the route so the screen can be exercised without a car.
+ * Development builds only.
  */
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { Crosshair, Flag, LoaderCircle, Satellite, X } from "lucide-react";
+import { createElement, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  ArrowUp,
+  ArrowUpLeft,
+  ArrowUpRight,
+  CornerUpLeft,
+  CornerUpRight,
+  Crosshair,
+  Flag,
+  LoaderCircle,
+  Navigation,
+  RotateCw,
+  Satellite,
+  Undo2,
+  X,
+} from "lucide-react";
 import type { Map as MapboxMap, Marker } from "mapbox-gl";
 
-import { DEFAULT_UNITS, formatDistance, formatMinutes, kmToMiles, type DistanceUnit, type RouteCandidate } from "@routes/shared";
+import { DEFAULT_UNITS, formatDistance, formatMinutes, kmToMiles, type DistanceUnit, type RouteCandidate, type RouteStep } from "@routes/shared";
 
 import { RouteMap } from "@/components/map/RouteMap";
 import { useDrivePosition, type DriveFix, type SimulationOptions } from "@/hooks/useDrivePosition";
+import { buildCues, formatCueDistance, nextCue, primaryInstruction } from "@/lib/drive/cues";
 import { parseStashedCandidate, readStashedCandidate } from "@/lib/drive/handoff";
 import { buildTrack, locateOnRoute, pickHeading, type RouteProgress } from "@/lib/drive/progress";
 import { cn } from "@/lib/utils/cn";
@@ -68,11 +84,18 @@ export function DriveScreen({ routeId, units = DEFAULT_UNITS }: DriveScreenProps
 
   const candidate = load.kind === "ready" ? load.candidate : null;
   const track = useMemo(() => (candidate ? buildTrack(candidate.feature) : null), [candidate]);
+  // Turn cues (D2): each step's maneuver snapped onto the line once.
+  const cues = useMemo(() => (track && candidate ? buildCues(track, candidate.steps) : []), [track, candidate]);
 
   const simulation = useMemo<SimulationOptions | null>(() => {
     if (!SIMULATION_ALLOWED || !track || searchParams.get("sim") !== "1") return null;
     const speed = Number(searchParams.get("speed"));
-    return { track, speed_mps: Number.isFinite(speed) && speed > 0 ? speed : SIM_SPEED_MPS };
+    const from = Number(searchParams.get("from"));
+    return {
+      track,
+      speed_mps: Number.isFinite(speed) && speed > 0 ? speed : SIM_SPEED_MPS,
+      start_m: Number.isFinite(from) && from > 0 ? from : 0,
+    };
   }, [track, searchParams]);
 
   const position = useDrivePosition(simulation);
@@ -181,6 +204,8 @@ export function DriveScreen({ routeId, units = DEFAULT_UNITS }: DriveScreenProps
   }
 
   const title = candidate.community?.title ?? candidate.feature.properties.title;
+  // Before the first fix the driver is at the start, so the depart cue shows.
+  const cue = cues.length > 0 ? nextCue(cues, progress?.along_m ?? 0) : null;
   const arrived = progress !== null && progress.remaining_m <= ARRIVED_WITHIN_M && progress.fraction > 0.9;
   const offRoute = progress !== null && progress.off_route_m > OFF_ROUTE_WARN_M;
   const remainingKm = (progress?.remaining_m ?? candidate.feature.properties.distance_m) / 1000;
@@ -191,16 +216,16 @@ export function DriveScreen({ routeId, units = DEFAULT_UNITS }: DriveScreenProps
     <Shell>
       <RouteMap route={candidate.feature} locate={false} variant="fullscreen" onReady={onMapReady} />
 
-      {/* Top bar ------------------------------------------------------------ */}
+      {/* Top bar: the next turn (D2), or the route title for routes without steps */}
       <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-3 p-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
-        <div className="pointer-events-auto min-w-0 rounded-2xl border border-zinc-800 bg-zinc-950/85 px-3 py-2 shadow-lg shadow-black/40 backdrop-blur">
-          <div className="truncate text-sm font-medium text-zinc-100">{title}</div>
-          <div className="flex items-center gap-1.5 text-[11px] text-zinc-400">
-            <Satellite className={cn("size-3", gpsTone(position.status))} aria-hidden="true" />
-            {gpsLabel(position.status, fix)}
-            {position.status === "simulating" && <span className="rounded-full bg-sky-400/20 px-1.5 text-sky-200">simulated</span>}
+        {cue && !arrived ? (
+          <CueBanner cue={cue} units={units} />
+        ) : (
+          <div className="pointer-events-auto min-w-0 rounded-2xl border border-zinc-800 bg-zinc-950/85 px-3 py-2 shadow-lg shadow-black/40 backdrop-blur">
+            <div className="truncate text-sm font-medium text-zinc-100">{title}</div>
+            {cues.length === 0 && <div className="text-[11px] text-zinc-400">No turn-by-turn for this route · follow the line</div>}
           </div>
-        </div>
+        )}
         <button
           type="button"
           onClick={endDrive}
@@ -239,6 +264,14 @@ export function DriveScreen({ routeId, units = DEFAULT_UNITS }: DriveScreenProps
             offRoute ? "border-amber-400/60" : "border-zinc-800",
           )}
         >
+          <div className="mb-2 flex items-center justify-between gap-3 text-[11px] text-zinc-400">
+            <span className="truncate">{title}</span>
+            <span className="flex shrink-0 items-center gap-1.5">
+              <Satellite className={cn("size-3", gpsTone(position.status))} aria-hidden="true" />
+              {gpsLabel(position.status, fix)}
+              {position.status === "simulating" && <span className="rounded-full bg-sky-400/20 px-1.5 text-sky-200">simulated</span>}
+            </span>
+          </div>
           {arrived ? (
             <div className="flex items-center gap-3">
               <Flag className="size-6 text-amber-300" aria-hidden="true" />
@@ -286,6 +319,59 @@ export function DriveScreen({ routeId, units = DEFAULT_UNITS }: DriveScreenProps
 
 function Shell({ children }: { children: React.ReactNode }) {
   return <div className="fixed inset-0 overflow-hidden bg-zinc-950 text-zinc-50">{children}</div>;
+}
+
+/** The next maneuver: icon, distance in sat-nav style, instruction, and the one after when it follows closely. */
+function CueBanner({ cue, units }: { cue: NonNullable<ReturnType<typeof nextCue>>; units: DistanceUnit }) {
+  return (
+    <div
+      aria-live="polite"
+      className="pointer-events-auto flex min-w-0 flex-1 items-center gap-3 rounded-2xl border border-zinc-800 bg-zinc-950/85 px-3 py-2.5 shadow-lg shadow-black/40 backdrop-blur"
+    >
+      {createElement(MANEUVER_ICONS[maneuverKind(cue.cue.step)], {
+        className: "size-10 shrink-0 text-amber-300",
+        strokeWidth: 2.5,
+        "aria-hidden": true,
+      })}
+      <div className="min-w-0 flex-1">
+        <div className="text-2xl font-semibold leading-tight tabular-nums text-zinc-50">{formatCueDistance(cue.distance_m, units)}</div>
+        <div className="truncate text-sm text-zinc-100">{primaryInstruction(cue.cue.step)}</div>
+        {cue.then && (
+          <div className="flex items-center gap-1 truncate text-[11px] text-zinc-400">
+            then {createElement(MANEUVER_ICONS[maneuverKind(cue.then.step)], { className: "size-3 shrink-0", "aria-hidden": true })}
+            <span className="truncate">{primaryInstruction(cue.then.step)}</span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const MANEUVER_ICONS = {
+  arrive: Flag,
+  depart: Navigation,
+  /** UK roundabouts run clockwise. */
+  roundabout: RotateCw,
+  uturn: Undo2,
+  "slight-left": ArrowUpLeft,
+  "slight-right": ArrowUpRight,
+  left: CornerUpLeft,
+  right: CornerUpRight,
+  straight: ArrowUp,
+} as const;
+
+/** Collapse a Mapbox maneuver type + modifier into one of the icons above. */
+function maneuverKind(step: RouteStep): keyof typeof MANEUVER_ICONS {
+  const type = step.maneuver_type;
+  const modifier = step.modifier ?? "";
+  if (type === "arrive") return "arrive";
+  if (type === "depart") return "depart";
+  if (type.includes("roundabout") || type.includes("rotary")) return "roundabout";
+  if (modifier === "uturn") return "uturn";
+  if (modifier.includes("slight")) return modifier.includes("left") ? "slight-left" : "slight-right";
+  if (modifier.includes("left")) return "left";
+  if (modifier.includes("right")) return "right";
+  return "straight";
 }
 
 /** Heading-up camera: driver in the lower part of the screen, road ahead above. */

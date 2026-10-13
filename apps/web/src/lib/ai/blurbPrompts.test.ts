@@ -45,6 +45,7 @@ function candidateFromFixture(name: string, id: string, heading: number | null, 
     source: "generated",
     community: null,
     blurb: null,
+    steps: annotated ? route.steps : [],
   };
 }
 

@@ -188,6 +188,7 @@ export async function planRoutes(req: PlanRoutesRequest): Promise<PlanRoutesResp
         source: "generated",
         community: null,
         blurb: null,
+        steps: m.route.steps,
       };
     };
 
@@ -211,6 +212,7 @@ export async function planRoutes(req: PlanRoutesRequest): Promise<PlanRoutesResp
           start_distance_m: row.start_distance_m,
         },
         blurb: null,
+        steps: [],
       };
     };
 

@@ -95,8 +95,13 @@ Phase 1 delivered the AI parsing layer, the planner UI and the data model. Phase
       and reports off-route distance, remaining distance/time and heading. `useDrivePosition` wraps
       `watchPosition`; `?sim=1&speed=<m/s>` plays a fake GPS along the route in development. (PR #16)
       Not yet driven with real GPS.
-- [ ] **D2. Turn cues.** Render Directions `steps` as a top banner with maneuver icons; advance
-      by proximity to the next maneuver point.
+- [x] **D2. Turn cues.** `RouteStep` (shared) is on `RouteCandidate.steps` (Directions steps incl.
+      roundabout `exit`; community routes carry `[]`). `lib/drive/cues.ts` (pure, 12 tests) snaps each
+      maneuver onto the line once, guided by the expected distance along so a road the loop runs twice
+      resolves to the right pass, drops the arrive/depart pairs at via-points, and `nextCue` picks the
+      first maneuver not yet passed (15 m past = done) with a "then …" cue when the next one is within
+      300 m. `DriveScreen` shows it as a top banner: maneuver icon, sat-nav distance ("200 yd", "0.4 mi",
+      "now"), instruction, "then" line; routes without steps say "follow the line". (PR #17)
 - [ ] **D3. Off-route detection.** Distance from snapped position to route line > 60 m for 10 s →
       re-request Directions from current position to next waypoint.
 

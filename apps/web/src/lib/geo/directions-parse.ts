@@ -3,20 +3,10 @@
  * planner, scorer and (section D) navigation consume. No I/O and no
  * `server-only` import, so unit tests can feed it recorded fixtures.
  */
-import { type LineStringGeometry, type LngLat, type RoadClass, type RouteSegments } from "@routes/shared";
+import { type LineStringGeometry, type RoadClass, type RouteSegments, type RouteStep } from "@routes/shared";
 
-export interface DirectionsStep {
-  instruction: string;
-  maneuver_type: string;
-  modifier: string | null;
-  location: LngLat;
-  distance_m: number;
-  duration_s: number;
-  road_name: string;
-  /** Road number, e.g. "A537" or "M23"; empty when the road has none. */
-  road_ref: string;
-  road_class: RoadClass;
-}
+/** The shared, platform-neutral step shape; kept under its old name for the geo modules. */
+export type DirectionsStep = RouteStep;
 
 export interface DirectionsRoute {
   geometry: LineStringGeometry;
@@ -41,7 +31,7 @@ export interface DirectionsV5Response {
         duration: number;
         name: string;
         ref?: string;
-        maneuver: { type: string; modifier?: string; instruction: string; location: [number, number] };
+        maneuver: { type: string; modifier?: string; exit?: number; instruction: string; location: [number, number] };
         intersections?: Array<{
           location: [number, number];
           /** Index into THIS leg's geometry (legs share the via-point coordinate). */
@@ -158,6 +148,7 @@ export function parseDirections(data: DirectionsV5Response): DirectionsRoute | n
         instruction: s.maneuver.instruction,
         maneuver_type: s.maneuver.type,
         modifier: s.maneuver.modifier ?? null,
+        exit: typeof s.maneuver.exit === "number" ? s.maneuver.exit : null,
         location: s.maneuver.location,
         distance_m: s.distance,
         duration_s: s.duration,

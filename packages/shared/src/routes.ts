@@ -4,9 +4,34 @@
  */
 import { z } from "zod";
 
-import type { RouteScore } from "./curation";
+import type { RoadClass, RouteScore } from "./curation";
 import { DriveQuerySchema } from "./drive-query";
 import type { LngLat, RouteFeature } from "./geo";
+
+/**
+ * One navigation step of a route (Mapbox Directions `steps`, normalised).
+ * The maneuver happens at `location`; `distance_m` / `duration_s` cover the
+ * road from that maneuver to the next one. Turn cues (Phase 2 D2) are built
+ * from these; stored community routes carry none.
+ */
+export interface RouteStep {
+  /** Spoken-style instruction, e.g. "Turn left onto High Street/B2112. Continue on B2112." */
+  instruction: string;
+  /** Mapbox maneuver type: depart, turn, continue, new name, end of road, roundabout, rotary, arrive, … */
+  maneuver_type: string;
+  /** left, right, slight left, sharp right, straight, uturn, … or null. */
+  modifier: string | null;
+  /** Roundabout exit number when the maneuver is a roundabout, else null. */
+  exit: number | null;
+  /** [lng, lat] of the maneuver point, on the route line. */
+  location: LngLat;
+  distance_m: number;
+  duration_s: number;
+  road_name: string;
+  /** Road number, e.g. "A537" or "M23"; empty when the road has none. */
+  road_ref: string;
+  road_class: RoadClass;
+}
 
 /** [lng, lat] tuple as a Zod schema for request validation. */
 export const LngLatSchema = z.tuple([z.number().min(-180).max(180), z.number().min(-90).max(90)]);
@@ -60,6 +85,8 @@ export interface RouteCandidate {
   community: CommunityRouteRef | null;
   /** One-line description written by the curator (C3, `/api/routes/curate`). Null from `/api/routes/plan` or when the blurb call failed. */
   blurb: string | null;
+  /** Turn-by-turn steps from Directions (D2). Empty for community routes, which store geometry only. */
+  steps: RouteStep[];
 }
 
 export type PlanRoutesErrorCode =
