@@ -16,7 +16,10 @@ the living state of the project is in `docs/STATUS.md`.
 2. Tick items in `docs/PHASE_2.md` (or the current phase file).
 3. Append anything you could not fix (service limits, decisions only the user can make, tools
    that fail on this Mac) to `docs/ISSUES.md`; move entries to Resolved when they are.
-4. Commit docs on a `docs/*` branch, open a PR into `develop`, merge when CI is green.
+4. Docs that describe a feature ride on that feature's PR (PRs #16–#20 did this). The
+   session handoff itself goes on a `docs/*` branch, PR into `develop`, merge when CI is green.
+5. The user says "merge N" when a PR should be merged; check both checks are green first,
+   merge via the REST API, delete the branch, pull `develop`.
 
 ## Git workflow (non-negotiable)
 
@@ -38,8 +41,18 @@ Unit tests cover pure modules only (scorer, loop geometry, Directions parsing) a
 against recorded Mapbox responses in `apps/web/src/lib/curation/__fixtures__/`.
 
 For UI changes, also drive the dev server in the browser (`npm run dev`, port 3000) and
-exercise the real flow. For mobile, `npx expo export --platform ios` proves the bundle; a
-simulator build proves native config (see Tooling quirks).
+exercise the real flow. Named-start prompts ("…from Ditchling") avoid the geolocation
+prompt, which the in-app browser blocks. The drive screen takes `?sim=1&speed=<m/s>`
+(`&from=<m>`, `&detour=<start>,<length>,<offset>`) to play a fake GPS in development.
+Shared drive links are tested in a fresh tab (its own empty sessionStorage). Phone tests
+need a production build behind a Cloudflare tunnel (see `docs/STATUS.md`). For mobile,
+`npx expo export --platform ios` proves the bundle; a simulator build proves native config
+(see Tooling quirks).
+
+Database changes: edit `db/schema.sql` idempotently, `npm run db:apply` (Supabase), and add
+a smoke test to the CI `schema` job. There is no `psql`; read rows back with a Node script
+that imports `node_modules/postgres` and reuses the `.env.local` loader from
+`apps/web/scripts/db-apply.mjs`.
 
 ## Repo layout
 
@@ -70,6 +83,14 @@ simulator build proves native config (see Tooling quirks).
 - No Docker and no local PostGIS; the schema is verified by the CI `schema` job and applied
   to Supabase directly.
 - `apps/mobile/ios` and `android` are generated and git-ignored; edit `app.json` instead.
+- The desktop app's browser pane is often hidden while Claude works: timers throttle, screenshots
+  go stale and `innerText` is empty, but `document.body.textContent` reads the live DOM.
+  Re-navigating a tab to a URL it already rendered can leave a blank document; use a new tab.
+- postgres.js serialises objects for `jsonb` parameters itself: pass `sql.json(obj)` (or the
+  object in the insert helper). A pre-stringified value is stored as a JSON string scalar.
+- React Compiler lint: no synchronous `setState` in effects (use `useSyncExternalStore` for
+  browser-only reads), no ref writes during render, no `const Icon = fn()` components (use
+  `createElement` from a module-level lookup).
 
 ## Product decisions already made (do not re-ask)
 
@@ -79,3 +100,10 @@ simulator build proves native config (see Tooling quirks).
 - Mapbox for maps/geocoding/directions. Supabase (eu-west-1) for Postgres+PostGIS and auth
   with Google, Apple and email. Vercel for the web app and API. React Native (Expo dev
   builds) for the phone app, because background GPS must be tested on a real device.
+- Leaving the route never re-routes (user decision after the first real drive, 2026-10-13):
+  the drive screen says "Off route", points back at the curated line, and only fetches a
+  guide leg on request. A "re-plan from here" button can come later for closed roads.
+- Every drive is logged anonymously (E0, `drive_sessions` / `drive_events`) with a one-line
+  notice under Start drive; consent wording, retention and RLS are open (ISSUES.md #18).
+- Saved AI routes are `unlisted` until the author publishes them (after E2); anyone with the
+  link can drive one.

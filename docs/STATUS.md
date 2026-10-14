@@ -1,6 +1,6 @@
 # Project status — session handoff
 
-Last updated: 2026-10-12. Update this file at the end of every session (see `CLAUDE.md`).
+Last updated: 2026-10-14. Update this file at the end of every session (see `CLAUDE.md`).
 
 ## Where we are
 
@@ -161,6 +161,22 @@ Everything a session could not fix is logged with its reason in `docs/ISSUES.md`
 - iOS bundle identifier: `com.routes.mobile` is a placeholder; decide before TestFlight.
 - Elevation source for scenery: Mapbox Terrain-RGB tiles (decode PNG server-side) or the
   Tilequery API on contours; both cost calls per route.
+
+## Testing on the phone
+
+Browsers only allow GPS and the wake lock over HTTPS, and a real drive leaves home Wi-Fi,
+so the phone needs a public URL in front of the Mac (`cloudflared` is installed via Homebrew):
+
+```bash
+cd /Users/e1/Documents/Routes && npm run build --workspace apps/web
+cd /Users/e1/Documents/Routes && caffeinate -i npm run start --workspace apps/web
+cloudflared tunnel --url http://localhost:3000          # second terminal; prints the https URL
+```
+
+Open the URL on the phone, plan from where you are, Start drive, allow location. Keep the
+laptop open and on power. Simulated playback (`?sim=1`) is development-only, so the phone
+test is real GPS. Stop both processes afterwards. The session's docs on the first drive
+are in ISSUES.md #16.
 
 ## How to resume in a fresh session
 
