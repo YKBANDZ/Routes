@@ -127,8 +127,14 @@ Phase 1 delivered the AI parsing layer, the planner UI and the data model. Phase
       events, `sendBeacon` on page hide, "abandoned" on pagehide without an explicit end). CI's schema
       job smoke-tests the tables. Still to do before launch: consent copy beyond the one-line notice
       under Start drive, a retention window, and a Supabase RLS policy once auth exists. (PR #19)
-- [ ] **E1. Save AI routes.** Insert into `routes` with `source = ai_generated`, `ai_query`,
-      `ai_model`, `ai_prompt`, waypoints. Return the ID; "Build my route" becomes shareable.
+- [x] **E1. Save AI routes.** "Start drive" first `POST /api/routes/save`s the chosen candidate as an
+      unlisted `routes` row (`source = ai_generated`, `ai_query` / `ai_model` / `ai_prompt`, plus new
+      `ai_score` and `steps` jsonb columns, blurb as description, tags from the query, start / end
+      waypoints; no author until E2) and navigates to `/drive/<uuid>`. The drive page loads a saved
+      route from `GET /api/routes/[id]` when the tab has no stash (`lib/routes/saved.ts` rebuilds the
+      `RouteCandidate`, cues included; 6 tests), so the link works in any tab or on another device,
+      and a Share button copies it. A failed or slow save (8 s) still starts the drive with the
+      planner's own id. Telemetry sessions carry `route_id`. CI smoke-tests the row. (PR #20)
 - [ ] **E2. Auth.** Minimal provider (Auth.js with GitHub/Google or Clerk); `users` row on first
       sign-in.
 - [ ] **E3. Feed v0.** `/explore`: `public_route_feed` view → cards with mini static map,

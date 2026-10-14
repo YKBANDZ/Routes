@@ -7,7 +7,7 @@
  * browser-only and soft-fails: a blocked storage just means the drive page
  * reports the route as unavailable.
  */
-import { DriveQuerySchema, type Avoidance, type DriveCandidateSummary, type DriveQuery, type RouteCandidate } from "@routes/shared";
+import { DriveQuerySchema, type Avoidance, type DriveCandidateSummary, type DriveQuery, type RouteCandidate, type SavedRoute } from "@routes/shared";
 
 const PREFIX = "routes:drive:";
 
@@ -24,6 +24,8 @@ export interface DriveHandoff {
   query: DriveQuery | null;
   offered: DriveCandidateSummary[];
   chosen_index: number;
+  /** `routes.id` once the candidate has been saved (E1); the shareable drive id. */
+  route_id: string | null;
 }
 
 export interface StashOptions {
@@ -31,16 +33,17 @@ export interface StashOptions {
   offered?: DriveCandidateSummary[];
   chosen_index?: number;
   session_id?: string | null;
+  route_id?: string | null;
 }
 
-/** The id used in the URL. Stable per planning session (e.g. "loop-45"). */
-export function driveIdFor(candidate: RouteCandidate): string {
-  return candidate.feature.properties.id;
+/** The id used in the URL: the saved route's id when there is one, else the planner's own (e.g. "loop-45"). */
+export function driveIdFor(candidate: RouteCandidate, routeId: string | null = null): string {
+  return routeId ?? candidate.feature.properties.id;
 }
 
 /** Store the candidate for the drive page; returns the id to navigate to, or null when storage is unavailable. */
 export function stashCandidate(candidate: RouteCandidate, avoid: readonly Avoidance[] = [], options: StashOptions = {}): string | null {
-  const id = driveIdFor(candidate);
+  const id = driveIdFor(candidate, options.route_id ?? null);
   try {
     const handoff: DriveHandoff = {
       candidate,
@@ -49,6 +52,7 @@ export function stashCandidate(candidate: RouteCandidate, avoid: readonly Avoida
       query: options.query ?? null,
       offered: options.offered ?? [],
       chosen_index: options.chosen_index ?? 0,
+      route_id: options.route_id ?? null,
     };
     window.sessionStorage.setItem(PREFIX + id, JSON.stringify(handoff));
     return id;
@@ -88,6 +92,7 @@ export function parseStashedHandoff(raw: string | null): DriveHandoff | null {
       query: query.success ? query.data : null,
       offered: Array.isArray(extra.offered) ? (extra.offered as DriveCandidateSummary[]) : [],
       chosen_index: typeof extra.chosen_index === "number" ? extra.chosen_index : 0,
+      route_id: typeof extra.route_id === "string" ? extra.route_id : null,
     };
   } catch {
     return null;
@@ -97,6 +102,19 @@ export function parseStashedHandoff(raw: string | null): DriveHandoff | null {
 /** Load a stashed handoff, or null when it is missing or unreadable. */
 export function loadHandoff(id: string): DriveHandoff | null {
   return parseStashedHandoff(readStashedCandidate(id));
+}
+
+/** A handoff for a route loaded from the database (a shared link, or a new tab). */
+export function handoffFromSaved(route: SavedRoute, offered: DriveCandidateSummary[]): DriveHandoff {
+  return {
+    candidate: route.candidate,
+    avoid: route.query?.avoid ?? [],
+    session_id: null,
+    query: route.query,
+    offered,
+    chosen_index: 0,
+    route_id: route.id,
+  };
 }
 
 function isCandidate(value: unknown): value is RouteCandidate {

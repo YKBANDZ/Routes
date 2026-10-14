@@ -33,7 +33,7 @@ export async function openDriveSession(req: DriveStartRequest): Promise<DriveDbR
       INSERT INTO drive_sessions (id, client_id, route_id, candidate_id, source, distance_m, duration_s,
                                   drive_query, offered, chosen_index, units, simulated, device, started_at)
       VALUES (${req.id}, ${req.client_id},
-              ${req.candidate.source === "community" ? req.candidate.community_id : null},
+              ${req.route_id ?? (req.candidate.source === "community" ? req.candidate.community_id : null)},
               ${req.candidate.id}, ${req.candidate.source}, ${req.candidate.distance_m}, ${req.candidate.duration_s},
               ${req.query ? db.json(req.query) : null}, ${db.json(req.offered)}, ${req.chosen_index},
               ${req.units}, ${req.simulated}, ${db.json(req.device)}, ${new Date(req.started_at)})

@@ -5,7 +5,7 @@
 import { z } from "zod";
 
 import type { RoadClass, RouteScore } from "./curation";
-import { AVOIDANCES, DriveQuerySchema } from "./drive-query";
+import { AVOIDANCES, DriveQuerySchema, type DriveQuery } from "./drive-query";
 import type { LineStringGeometry, LngLat, RouteFeature } from "./geo";
 
 /**
@@ -132,6 +132,84 @@ export interface RejoinGuide {
 export type RejoinResponse =
   | { ok: true; guide: RejoinGuide }
   | { ok: false; error: { code: Extract<PlanRoutesErrorCode, "invalid_request" | "no_route" | "maps_unconfigured" | "upstream_error">; message: string } };
+
+/** A Directions step as validated on the way into the database (E1). */
+export const RouteStepSchema = z.object({
+  instruction: z.string().max(400),
+  maneuver_type: z.string().max(40),
+  modifier: z.string().max(40).nullable(),
+  exit: z.number().int().nullable(),
+  location: LngLatSchema,
+  distance_m: z.number().nonnegative(),
+  duration_s: z.number().nonnegative(),
+  road_name: z.string().max(200),
+  road_ref: z.string().max(40),
+  road_class: z.string().max(20),
+});
+
+/** The scorer's verdict, validated structurally: it is stored and shown, never recomputed from here. */
+export const RouteScoreSchema = z.custom<RouteScore>(
+  (value) => {
+    if (typeof value !== "object" || value === null) return false;
+    const s = value as Partial<RouteScore>;
+    return (
+      typeof s.total === "number" &&
+      s.total >= 0 &&
+      s.total <= 1 &&
+      typeof s.components === "object" &&
+      s.components !== null &&
+      typeof s.metrics === "object" &&
+      s.metrics !== null
+    );
+  },
+  { message: "Expected a RouteScore (total, components, metrics)." },
+);
+
+/**
+ * Body of POST /api/routes/save (E1): the chosen candidate, the query it was
+ * built from and the prompt / model for provenance. Only generated routes are
+ * saved; community routes already have an id.
+ */
+export const SaveRouteRequestSchema = z.object({
+  feature: z.object({
+    type: z.literal("Feature"),
+    geometry: z.object({ type: z.literal("LineString"), coordinates: z.array(LngLatSchema).min(2).max(50_000) }),
+    properties: z.object({
+      id: z.string().max(80),
+      title: z.string().min(1).max(200),
+      distance_m: z.number().nonnegative(),
+      duration_s: z.number().nonnegative(),
+    }),
+  }),
+  steps: z.array(RouteStepSchema).max(2000).default([]),
+  blurb: z.string().max(400).nullable().default(null),
+  score: RouteScoreSchema,
+  fit_score: z.number().min(0).max(1),
+  heading_deg: z.number().nullable().default(null),
+  origin_label: z.string().max(200).default("Your location"),
+  query: DriveQuerySchema,
+  prompt: z.string().max(1000).default(""),
+  model: z.string().max(80).default(""),
+});
+export type SaveRouteRequest = z.infer<typeof SaveRouteRequestSchema>;
+
+export type SaveRouteErrorCode = "invalid_request" | "db_unconfigured" | "db_error" | "not_found";
+
+export type SaveRouteResponse =
+  | { ok: true; id: string }
+  | { ok: false; error: { code: SaveRouteErrorCode; message: string } };
+
+/** A saved route as the drive page loads it: the candidate rebuilt from the row, plus its query. */
+export interface SavedRoute {
+  id: string;
+  candidate: RouteCandidate;
+  query: DriveQuery | null;
+  created_at: string;
+}
+
+export type GetRouteResponse =
+  | { ok: true; route: SavedRoute }
+  | { ok: false; error: { code: SaveRouteErrorCode; message: string } };
 
 /** Body of POST /api/routes/curate: identical to the planner's. */
 export const CurateRoutesRequestSchema = PlanRoutesRequestSchema;

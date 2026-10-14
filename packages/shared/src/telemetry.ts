@@ -32,6 +32,8 @@ export const DriveStartRequestSchema = z.object({
   id: z.uuid(),
   client_id: z.uuid(),
   candidate: DriveCandidateSummarySchema,
+  /** `routes.id` of the saved route being driven (E1), or null when the save failed. */
+  route_id: z.uuid().nullable().default(null),
   offered: z.array(DriveCandidateSummarySchema).max(5).default([]),
   chosen_index: z.number().int().min(0).default(0),
   query: DriveQuerySchema.nullable().default(null),

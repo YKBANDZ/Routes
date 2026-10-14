@@ -67,6 +67,27 @@ jobs:
           SELECT count(*) AS candidates
           FROM find_candidate_routes(ST_SetSRID(ST_MakePoint(-0.15, 50.82), 4326), 2000);
           SQL
+      - name: Saved AI routes (E1)
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          -- Mirrors apps/web/src/lib/db/savedRoutes.ts: an unlisted AI route with score and steps, read back as GeoJSON.
+          INSERT INTO routes (source, visibility, title, description, path, estimated_duration_s, tags,
+                              curviness_score, scenery_score, ai_query, ai_model, ai_prompt, ai_score, steps)
+          VALUES ('ai_generated', 'unlisted', '30 km loop from Ditchling', 'A local favourite.',
+                  ST_SetSRID(ST_GeomFromGeoJSON('{"type":"LineString","coordinates":[[-0.1144,50.9216],[-0.12,50.93],[-0.1144,50.9216]]}'), 4326),
+                  3600, '{winding_country_lanes,peaceful}', 0.6, 0.4,
+                  '{"intent_summary":"test"}', 'claude-opus-5-5', 'an hour of twisty lanes',
+                  '{"total":0.7,"components":{},"metrics":{}}', '[{"instruction":"Drive west.","maneuver_type":"depart","location":[-0.1144,50.9216],"distance_m":100}]')
+          RETURNING id;
+          SELECT title, is_loop, round(distance_m) AS metres, jsonb_array_length(steps) AS steps, ai_score->>'total' AS score
+            FROM routes WHERE source = 'ai_generated' AND visibility <> 'private';
+          DO $$
+          BEGIN
+            IF (SELECT count(*) FROM routes WHERE source = 'ai_generated' AND jsonb_array_length(steps) = 1) <> 1 THEN
+              RAISE EXCEPTION 'expected the saved AI route with its steps';
+            END IF;
+          END $$;
+          SQL
       - name: Drive telemetry tables
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'

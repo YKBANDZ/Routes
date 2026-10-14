@@ -6,8 +6,9 @@ Last updated: 2026-10-12. Update this file at the end of every session (see `CLA
 
 Phase 1 complete. Phase 2 sections A (infrastructure), B (Mapbox) and C (curation engine:
 scorer, community lookup, curate endpoint with AI blurbs, clarifying-question loop) are
-complete, section D (drive screen, turn cues, off-route handling) is built, and drive
-telemetry (E0) records every drive. All merged into `develop` via PRs #1–#19 with green CI. The first real drive happened on 2026-10-13
+complete, section D (drive screen, turn cues, off-route handling) is built, drive
+telemetry (E0) records every drive, and routes are saved and shareable (E1). All merged
+into `develop` via PRs #1–#20 with green CI. The first real drive happened on 2026-10-13
 (web app on a phone through a Cloudflare tunnel): map and position tracked in real time;
 cue advancement and the off-route note were not confirmed by eye (see ISSUES.md #16). `main` still holds only the initial scaffold; promote `develop` →
 `main` once a route has been driven for real with D1–D3.
@@ -31,8 +32,13 @@ cue advancement and the off-route note were not confirmed by eye (see ISSUES.md 
    route drawn on the map. 7–12 s total, 0–10 Directions calls (capped at 14).
    `/api/routes/plan` is the same without blurbs (debug).
 3. Point-to-point with a named destination and must-include waypoints (also scored).
-4. "Start drive" on the selected candidate → `/drive/<feature id>` (D1): the candidate is
-   handed over in sessionStorage (`lib/drive/handoff.ts`), the page shows a full-screen map
+4. "Start drive" on the selected candidate saves it as an unlisted route (E1,
+   `POST /api/routes/save` → `routes` row with query, score, steps, blurb) and opens
+   `/drive/<routes.id>`: the candidate is also handed over in sessionStorage
+   (`lib/drive/handoff.ts`) for speed, and any tab or device without it loads the route
+   from `GET /api/routes/[id]`, so the link is shareable (Share button on the drive
+   screen). If the save fails the drive still starts under the planner's own id. The
+   page shows a full-screen map
    with the route, a GPS arrow, a pitched heading-up camera that follows the driver (drag to
    look around, Recentre to resume), and remaining distance / time / arrival / speed with a
    progress bar. `lib/drive/progress.ts` snaps each fix to the line (windowed, forward-biased
@@ -92,17 +98,18 @@ on a physical phone. Map, routing and the recorder are not in the mobile app yet
 
 ## In progress
 
-Nothing mid-flight. `develop` is clean at the merge of PR #19 (E0 telemetry).
+Nothing mid-flight. `develop` is clean at the merge of PR #20 (E1 saved routes).
 
 ## Next, in order (see `docs/PHASE_2.md` for detail)
 
 1. **Second real drive** with D2 + D3 on the phone (ISSUES.md #16): confirm cues flip at
    the right moment, leave the route on purpose and watch the off-route banner, the dashed
    line and "Guide me back". Tune `OFF_ROUTE_M` / `CUE_PASSED_M` from that.
-2. **E persistence + auth**: save routes (`routes` table with `ai_query`, the
-   `RouteMetrics`, the blurb and the steps), Supabase sign-in (Google, Apple, email),
-   JWT verification on API routes, explore feed v0. Replaces the sessionStorage handoff
-   with a real id. Attach `drive_sessions.user_id` on sign-in and add RLS.
+2. **E2 auth**: Supabase sign-in (Google, Apple, email; credentials are ISSUES.md #10),
+   JWT verification on the API routes, `routes.author_id` and `drive_sessions.user_id`
+   set on save / start, RLS on the user-owned tables, and a "my drives" list. Then
+   **E3 explore feed v0** from `public_route_feed` (saved routes are unlisted until the
+   author publishes them).
 3. Mobile parity: map + routing + clarifying loop in the Plan tab (show `score`, blurb and
    the Community badge), then the drive screen with cues and off-route, and the Phase 3
    recorder.
@@ -139,8 +146,9 @@ Everything a session could not fix is logged with its reason in `docs/ISSUES.md`
 - In the desktop app's browser pane, a hidden pane throttles the page's timers, so the
   simulated drive crawls and screenshots go stale; `document.body.textContent` still reads
   the live state.
-- The drive handoff lives in sessionStorage, so a drive URL opened in another tab or
-  device shows "This route isn't available any more" until E1 saves routes.
+- Saved routes have no owner yet: anyone with the link can drive an unlisted route (by
+  design) and nobody can edit or delete one until E2. Community routes are not re-saved;
+  their existing id is used.
 - The Claude Code iOS Simulator panel cannot attach because the Xcode beta bundle has no
   Simulator.app. Headless simctl screenshots work.
 - Open Claude Code sessions in `/Users/e1/Documents/Routes` as the primary folder: the desktop

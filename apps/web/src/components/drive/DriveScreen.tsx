@@ -27,6 +27,7 @@ import {
   Navigation,
   RotateCw,
   Satellite,
+  Share2,
   Undo2,
   X,
 } from "lucide-react";
@@ -38,6 +39,7 @@ import {
   formatMinutes,
   kmToMiles,
   type DistanceUnit,
+  type GetRouteResponse,
   type LineStringGeometry,
   type RejoinGuide,
   type RejoinResponse,
@@ -47,7 +49,8 @@ import {
 import { RouteMap } from "@/components/map/RouteMap";
 import { useDrivePosition, type DriveFix, type SimulationOptions } from "@/hooks/useDrivePosition";
 import { buildCues, formatCueDistance, nextCue, primaryInstruction } from "@/lib/drive/cues";
-import { parseStashedHandoff, readStashedCandidate, type DriveHandoff } from "@/lib/drive/handoff";
+import { handoffFromSaved, parseStashedHandoff, readStashedCandidate, stashCandidate, type DriveHandoff } from "@/lib/drive/handoff";
+import { isRouteId } from "@/lib/routes/saved";
 import {
   INITIAL_OFF_ROUTE,
   OFF_ROUTE_M,
@@ -97,11 +100,43 @@ export function DriveScreen({ routeId, units = DEFAULT_UNITS }: DriveScreenProps
     () => readStashedCandidate(routeId),
     () => undefined,
   );
+  const stashedHandoff = useMemo(() => (stashed === undefined ? undefined : parseStashedHandoff(stashed)), [stashed]);
+
+  // No stash and a database id (a shared link, a new tab): load the saved
+  // route (E1) and stash it so reloads are instant and keep one session.
+  const [fetched, setFetched] = useState<{ id: string; handoff: DriveHandoff | null } | null>(null);
+  useEffect(() => {
+    if (stashedHandoff !== null || !isRouteId(routeId)) return;
+    let cancelled = false;
+    fetch(`/api/routes/${routeId}`)
+      .then((response) => response.json() as Promise<GetRouteResponse>)
+      .then((payload) => {
+        if (cancelled) return;
+        if (!payload.ok) {
+          setFetched({ id: routeId, handoff: null });
+          return;
+        }
+        const handoff = handoffFromSaved(payload.route, [summariseCandidate(payload.route.candidate)]);
+        stashCandidate(handoff.candidate, handoff.avoid, { ...handoff, session_id: newSessionId() });
+        setFetched({ id: routeId, handoff });
+      })
+      .catch(() => {
+        if (!cancelled) setFetched({ id: routeId, handoff: null });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [stashedHandoff, routeId]);
+
   const load = useMemo<LoadState>(() => {
-    if (stashed === undefined) return { kind: "loading" };
-    const handoff = parseStashedHandoff(stashed);
-    return handoff ? { kind: "ready", handoff } : { kind: "missing" };
-  }, [stashed]);
+    if (stashedHandoff === undefined) return { kind: "loading" };
+    if (stashedHandoff) return { kind: "ready", handoff: stashedHandoff };
+    if (isRouteId(routeId)) {
+      if (!fetched || fetched.id !== routeId) return { kind: "loading" };
+      return fetched.handoff ? { kind: "ready", handoff: fetched.handoff } : { kind: "missing" };
+    }
+    return { kind: "missing" };
+  }, [stashedHandoff, fetched, routeId]);
 
   const handoff = load.kind === "ready" ? load.handoff : null;
   const candidate = handoff?.candidate ?? null;
@@ -201,6 +236,7 @@ export function DriveScreen({ routeId, units = DEFAULT_UNITS }: DriveScreenProps
         id: handoff.session_id ?? newSessionId(),
         client_id: getClientId(),
         candidate: summariseCandidate(candidate),
+        route_id: handoff.route_id,
         offered: handoff.offered,
         chosen_index: handoff.chosen_index,
         query: handoff.query,
@@ -335,6 +371,28 @@ export function DriveScreen({ routeId, units = DEFAULT_UNITS }: DriveScreenProps
     router.push("/");
   }, [router]);
 
+  // --- Share (E1): the saved route's link ------------------------------------------
+  const routeId_saved = handoff?.route_id ?? null;
+  const [shared, setShared] = useState<"idle" | "copied" | "failed">("idle");
+  const share = useCallback(async () => {
+    if (!routeId_saved) return;
+    const url = `${window.location.origin}/drive/${routeId_saved}`;
+    const title = candidate?.feature.properties.title ?? "A drive on Routes";
+    try {
+      if (typeof navigator.share === "function") {
+        await navigator.share({ title, url });
+        return;
+      }
+      await navigator.clipboard.writeText(url);
+      setShared("copied");
+      window.setTimeout(() => setShared("idle"), 2000);
+    } catch {
+      // No share sheet and no clipboard access: show the link to copy by hand.
+      setShared("failed");
+      window.setTimeout(() => setShared("idle"), 8000);
+    }
+  }, [routeId_saved, candidate]);
+
   // --- Render -------------------------------------------------------------------
   if (load.kind === "loading") {
     return (
@@ -350,8 +408,12 @@ export function DriveScreen({ routeId, units = DEFAULT_UNITS }: DriveScreenProps
     return (
       <Shell>
         <div className="flex h-full flex-col items-center justify-center gap-4 px-6 text-center">
-          <p className="text-base text-zinc-200">This route isn&apos;t available any more.</p>
-          <p className="text-sm text-zinc-500">Routes you build stay in this tab until you close it. Plan a new drive to get going.</p>
+          <p className="text-base text-zinc-200">This route isn&apos;t available.</p>
+          <p className="text-sm text-zinc-500">
+            {isRouteId(routeId)
+              ? "The link may be wrong, or the route was never saved. Plan a new drive to get going."
+              : "Routes you build without saving stay in this tab until you close it. Plan a new drive to get going."}
+          </p>
           <button type="button" onClick={endDrive} className="rounded-full bg-amber-400 px-5 py-2.5 text-sm font-semibold text-zinc-950 hover:bg-amber-300">
             Plan a drive
           </button>
@@ -387,17 +449,39 @@ export function DriveScreen({ routeId, units = DEFAULT_UNITS }: DriveScreenProps
             {cues.length === 0 && <div className="text-[11px] text-zinc-400">No turn-by-turn for this route · follow the line</div>}
           </div>
         )}
-        <button
-          type="button"
-          onClick={endDrive}
-          aria-label="End drive"
-          className="pointer-events-auto flex size-11 shrink-0 items-center justify-center rounded-full border border-zinc-700 bg-zinc-950/85 text-zinc-200 shadow-lg shadow-black/40 backdrop-blur hover:border-zinc-500"
-        >
-          <X className="size-5" aria-hidden="true" />
-        </button>
+        <div className="flex shrink-0 items-center gap-2">
+          {routeId_saved && (
+            <button
+              type="button"
+              onClick={share}
+              aria-label={shared === "copied" ? "Link copied" : "Share this drive"}
+              title={shared === "copied" ? "Link copied" : shared === "failed" ? "Couldn't copy the link" : "Share this drive"}
+              className={cn(
+                "pointer-events-auto flex size-11 items-center justify-center rounded-full border bg-zinc-950/85 shadow-lg shadow-black/40 backdrop-blur",
+                shared === "copied" ? "border-emerald-400/70 text-emerald-300" : "border-zinc-700 text-zinc-200 hover:border-zinc-500",
+              )}
+            >
+              <Share2 className="size-5" aria-hidden="true" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={endDrive}
+            aria-label="End drive"
+            className="pointer-events-auto flex size-11 items-center justify-center rounded-full border border-zinc-700 bg-zinc-950/85 text-zinc-200 shadow-lg shadow-black/40 backdrop-blur hover:border-zinc-500"
+          >
+            <X className="size-5" aria-hidden="true" />
+          </button>
+        </div>
       </div>
 
       {/* Alerts ------------------------------------------------------------- */}
+      {shared === "failed" && routeId_saved && (
+        <div role="status" className="absolute inset-x-3 top-20 rounded-xl border border-zinc-700 bg-zinc-950/90 px-3 py-2 text-center text-xs text-zinc-200 backdrop-blur">
+          Copy this link to share the drive:
+          <div className="mt-1 select-all break-all font-mono text-[11px] text-amber-200">{`${window.location.origin}/drive/${routeId_saved}`}</div>
+        </div>
+      )}
       {position.error && (
         <div role="status" className="absolute inset-x-3 top-20 rounded-xl border border-amber-400/40 bg-amber-400/15 px-3 py-2 text-center text-sm text-amber-100 backdrop-blur">
           {position.error}
