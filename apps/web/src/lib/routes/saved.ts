@@ -47,6 +47,8 @@ export interface SavedRouteRow {
   ai_query: unknown;
   ai_score: unknown;
   steps: unknown;
+  visibility: SavedRoute["visibility"];
+  author_id: string | null;
   created_at: string;
 }
 
@@ -100,6 +102,8 @@ export function savedRouteFromRow(row: SavedRouteRow, query: DriveQuery | null):
   return {
     id: row.id,
     created_at: row.created_at,
+    visibility: row.visibility,
+    author_id: row.author_id,
     query,
     candidate: {
       feature: {

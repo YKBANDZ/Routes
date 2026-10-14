@@ -5,11 +5,13 @@
  * Returns: DriveTelemetryResponse
  *
  * Opens a drive telemetry session. Idempotent: a repeated id is a no-op.
+ * A signed-in driver (E2) is recorded as the session's `user_id`.
  */
 import { NextResponse } from "next/server";
 
 import { DriveStartRequestSchema, type DriveTelemetryErrorCode, type DriveTelemetryResponse } from "@routes/shared";
 
+import { currentUser } from "@/lib/auth/user";
 import { openDriveSession } from "@/lib/db/drives";
 
 export const STATUS_BY_CODE: Record<DriveTelemetryErrorCode, number> = {
@@ -35,7 +37,8 @@ export async function POST(request: Request): Promise<NextResponse<DriveTelemetr
       { status: 400 },
     );
   }
-  const result = await openDriveSession(parsed.data);
+  const user = await currentUser(request);
+  const result = await openDriveSession(parsed.data, user?.id ?? null);
   if (!result.ok) return NextResponse.json({ ok: false, error: { code: result.code, message: result.message } }, { status: STATUS_BY_CODE[result.code] });
   return NextResponse.json({ ok: true, id: parsed.data.id, inserted: result.inserted }, { status: result.inserted > 0 ? 201 : 200 });
 }

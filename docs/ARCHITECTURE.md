@@ -246,6 +246,11 @@ Key decisions:
   `LineStringZM` (Z = altitude, M = epoch seconds) and computes distance / moving time / speeds.
 * **`find_candidate_routes()`** is the query the curator runs before calling Mapbox: public routes
   near the origin, within a length window, containing required tags, optionally loops only.
+* **Accounts (E2).** `users.id` equals the Supabase Auth user id; the API upserts the profile row on
+  the first authenticated request, so the schema never references the `auth` schema and still
+  applies to plain PostGIS in CI. The web API connects as the table owner (RLS bypassed) and does
+  all writes; row-level security with a JWT-based `current_user_id()` guards what Supabase's
+  PostgREST exposes to the publishable key: public routes, and a user's own rows.
 
 ## 4. Where things live
 

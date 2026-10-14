@@ -81,12 +81,16 @@ describe("savedRouteFromRow", () => {
         ai_query: query,
         ai_score: ditchling.score,
         steps: ditchling.steps,
+        visibility: "unlisted",
+        author_id: "0b1e2a3c-0000-4000-8000-000000000001",
         created_at: "2026-10-14T09:00:00Z",
       },
       query,
     );
     const c = saved.candidate;
     assert.equal(c.feature.properties.id, saved.id);
+    assert.equal(saved.visibility, "unlisted");
+    assert.equal(saved.author_id, "0b1e2a3c-0000-4000-8000-000000000001");
     assert.equal(c.feature.geometry.coordinates.length, ditchling.feature.geometry.coordinates.length);
     assert.equal(c.steps.length, ditchling.steps.length);
     assert.equal(c.blurb, ditchling.blurb);
@@ -108,6 +112,8 @@ describe("savedRouteFromRow", () => {
         ai_query: null,
         ai_score: null,
         steps: "not an array",
+        visibility: "unlisted",
+        author_id: null,
         created_at: "2026-10-14T09:00:00Z",
       },
       null,

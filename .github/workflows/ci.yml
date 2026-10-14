@@ -111,6 +111,43 @@ jobs:
             IF (SELECT point IS NULL FROM drive_events WHERE kind = 'fix') THEN RAISE EXCEPTION 'fix point should be derived from lng/lat'; END IF;
           END $$;
           SQL
+      - name: Accounts and row-level security (E2)
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          -- Mirrors apps/web/src/lib/db/users.ts: users.id is the Supabase auth id, author / driver attach on save / start.
+          INSERT INTO users (id, handle, display_name, units, last_seen_at)
+          VALUES ('9a1b2c3d-0000-4000-8000-000000000001', 'drive_test', 'Test Driver', 'mi', now())
+          ON CONFLICT (id) DO UPDATE SET last_seen_at = now();
+          UPDATE routes SET author_id = '9a1b2c3d-0000-4000-8000-000000000001' WHERE source = 'ai_generated';
+          UPDATE drive_sessions SET user_id = '9a1b2c3d-0000-4000-8000-000000000001';
+          -- What Supabase's PostgREST would see with the publishable key: a non-owner role, RLS applied.
+          DO $$ BEGIN CREATE ROLE rls_probe NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+          GRANT USAGE ON SCHEMA public TO rls_probe;
+          GRANT SELECT ON ALL TABLES IN SCHEMA public TO rls_probe;
+          SET ROLE rls_probe;
+          -- Anonymous: public routes only, no telemetry, no profiles.
+          SELECT set_config('request.jwt.claims', '', true);
+          DO $$
+          BEGIN
+            IF current_user_id() IS NOT NULL THEN RAISE EXCEPTION 'anonymous request should have no user id'; END IF;
+            IF (SELECT count(*) FROM drive_sessions) <> 0 THEN RAISE EXCEPTION 'anonymous must not read drive_sessions'; END IF;
+            IF (SELECT count(*) FROM drive_events) <> 0 THEN RAISE EXCEPTION 'anonymous must not read drive_events'; END IF;
+            IF (SELECT count(*) FROM users) <> 0 THEN RAISE EXCEPTION 'anonymous must not read users'; END IF;
+            IF (SELECT count(*) FROM routes WHERE visibility <> 'public') <> 0 THEN RAISE EXCEPTION 'anonymous must only read public routes'; END IF;
+            IF (SELECT count(*) FROM routes WHERE visibility = 'public') < 1 THEN RAISE EXCEPTION 'public routes should be readable'; END IF;
+          END $$;
+          -- Signed in as the test driver: own rows appear.
+          SELECT set_config('request.jwt.claims', '{"sub":"9a1b2c3d-0000-4000-8000-000000000001","role":"authenticated"}', true);
+          DO $$
+          BEGIN
+            IF current_user_id() <> '9a1b2c3d-0000-4000-8000-000000000001' THEN RAISE EXCEPTION 'current_user_id() should read the JWT sub'; END IF;
+            IF (SELECT count(*) FROM users) <> 1 THEN RAISE EXCEPTION 'a user should read their own profile only'; END IF;
+            IF (SELECT count(*) FROM drive_sessions) <> 1 THEN RAISE EXCEPTION 'a user should read their own drive sessions'; END IF;
+            IF (SELECT count(*) FROM drive_events) <> 3 THEN RAISE EXCEPTION 'a user should read their own drive events'; END IF;
+            IF (SELECT count(*) FROM routes WHERE visibility = 'unlisted') <> 1 THEN RAISE EXCEPTION 'an author should read their unlisted route'; END IF;
+          END $$;
+          RESET ROLE;
+          SQL
       - name: Seed community routes
         run: npm run db:seed && npm run db:seed # second run must be a no-op
       - name: Community lookup (the planner's query, C2)

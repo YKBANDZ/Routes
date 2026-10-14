@@ -193,7 +193,7 @@ export const SaveRouteRequestSchema = z.object({
 });
 export type SaveRouteRequest = z.infer<typeof SaveRouteRequestSchema>;
 
-export type SaveRouteErrorCode = "invalid_request" | "db_unconfigured" | "db_error" | "not_found";
+export type SaveRouteErrorCode = "invalid_request" | "db_unconfigured" | "db_error" | "not_found" | "unauthenticated" | "forbidden";
 
 export type SaveRouteResponse =
   | { ok: true; id: string }
@@ -204,12 +204,23 @@ export interface SavedRoute {
   id: string;
   candidate: RouteCandidate;
   query: DriveQuery | null;
+  /** `routes.visibility`; unlisted until the author publishes (E2). */
+  visibility: "private" | "unlisted" | "public";
+  /** `users.id` of the author, null for routes saved before sign-in. */
+  author_id: string | null;
   created_at: string;
 }
 
 export type GetRouteResponse =
-  | { ok: true; route: SavedRoute }
+  | { ok: true; route: SavedRoute; mine: boolean }
   | { ok: false; error: { code: SaveRouteErrorCode; message: string } };
+
+/** PATCH / DELETE /api/routes/[id] (E2, author only). */
+export type UpdateRouteResponse =
+  | { ok: true; route: { id: string; title: string; description: string | null; visibility: "private" | "unlisted" | "public" } }
+  | { ok: false; error: { code: SaveRouteErrorCode; message: string } };
+
+export type DeleteRouteResponse = { ok: true } | { ok: false; error: { code: SaveRouteErrorCode; message: string } };
 
 /** Body of POST /api/routes/curate: identical to the planner's. */
 export const CurateRoutesRequestSchema = PlanRoutesRequestSchema;

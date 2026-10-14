@@ -13,6 +13,7 @@ import "server-only";
 import { z } from "zod";
 
 import { normalizeDatabaseUrl } from "@/lib/db/normalize-url";
+import { supabaseProjectUrl } from "@/lib/supabase/url";
 
 const booleanFromEnv = z
   .union([z.literal("true"), z.literal("false"), z.literal("1"), z.literal("0"), z.literal("")])
@@ -27,11 +28,6 @@ const booleanFromEnv = z
 const optionalString = z.preprocess(
   (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
   z.string().min(1).optional(),
-);
-
-const optionalUrl = z.preprocess(
-  (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
-  z.string().url().optional(),
 );
 
 const EnvSchema = z.object({
@@ -51,7 +47,8 @@ const EnvSchema = z.object({
   ),
 
   // --- Supabase (auth + storage; the DB itself is reached via DATABASE_URL) ---
-  NEXT_PUBLIC_SUPABASE_URL: optionalUrl,
+  /** Project URL (https://<ref>.supabase.co); a pasted `/rest/v1/` service URL is normalised. */
+  NEXT_PUBLIC_SUPABASE_URL: z.preprocess((v) => supabaseProjectUrl(typeof v === "string" ? v : undefined), z.string().url().optional()),
   /** Publishable (anon) key: safe in browsers and the mobile app. */
   NEXT_PUBLIC_SUPABASE_ANON_KEY: optionalString,
   /** Secret key: server only (admin operations, webhooks). Never expose with NEXT_PUBLIC_. */

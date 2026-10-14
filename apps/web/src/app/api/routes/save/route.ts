@@ -5,12 +5,14 @@
  * Returns: SaveRouteResponse { ok, id }
  *
  * E1: "Start drive" saves the route as an unlisted `routes` row so the drive
- * page has a shareable id. No author until sign-in (E2).
+ * page has a shareable id. E2: the signed-in user becomes its author; an
+ * anonymous save still works and has no author.
  */
 import { NextResponse } from "next/server";
 
 import { SaveRouteRequestSchema, type SaveRouteErrorCode, type SaveRouteResponse } from "@routes/shared";
 
+import { currentUser } from "@/lib/auth/user";
 import { saveAiRoute } from "@/lib/db/savedRoutes";
 
 export const STATUS_BY_CODE: Record<SaveRouteErrorCode, number> = {
@@ -18,6 +20,8 @@ export const STATUS_BY_CODE: Record<SaveRouteErrorCode, number> = {
   db_unconfigured: 503,
   db_error: 502,
   not_found: 404,
+  unauthenticated: 401,
+  forbidden: 403,
 };
 
 export async function POST(request: Request): Promise<NextResponse<SaveRouteResponse>> {
@@ -35,7 +39,8 @@ export async function POST(request: Request): Promise<NextResponse<SaveRouteResp
       { status: 400 },
     );
   }
-  const result = await saveAiRoute(parsed.data);
+  const user = await currentUser(request);
+  const result = await saveAiRoute(parsed.data, user?.id ?? null);
   if (!result.ok) return NextResponse.json({ ok: false, error: { code: result.code, message: result.message } }, { status: STATUS_BY_CODE[result.code] });
   return NextResponse.json({ ok: true, id: result.id }, { status: 201 });
 }

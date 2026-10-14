@@ -135,8 +135,20 @@ Phase 1 delivered the AI parsing layer, the planner UI and the data model. Phase
       `RouteCandidate`, cues included; 6 tests), so the link works in any tab or on another device,
       and a Share button copies it. A failed or slow save (8 s) still starts the drive with the
       planner's own id. Telemetry sessions carry `route_id`. CI smoke-tests the row. (PR #20)
-- [ ] **E2. Auth.** Minimal provider (Auth.js with GitHub/Google or Clerk); `users` row on first
-      sign-in.
+- [x] **E2. Auth.** Supabase Auth (email magic link live; Google and Apple wired, waiting on provider
+      credentials). `users.id` is the Supabase auth id; the row is upserted on the first
+      authenticated API call (`lib/db/users.ts`, handle from the email, de-duplicated). Sessions are
+      cookies via `@supabase/ssr`; API routes resolve the caller from the cookie or an
+      `Authorization: Bearer` token (mobile-ready) through `lib/auth/user.ts`. `POST /api/routes/save`
+      sets `author_id`, `POST /api/drives` sets `user_id`; `GET /api/routes/[id]` adds `mine` and
+      serves private routes to their author only; `PATCH` / `DELETE /api/routes/[id]` (title,
+      description, visibility; author only); `GET` / `PATCH /api/me`, `GET /api/me/routes`,
+      `DELETE /api/me/drives` (ISSUES #18's delete path). `/auth/callback` takes PKCE `code` or
+      `token_hash`; `src/proxy.ts` refreshes cookies on page loads and catches a `?code=` /
+      OAuth error that lands on the site root. UI: site header, `/sign-in`, `/me` (My drives: Drive /
+      Share / Publish / Delete, units, sign out, delete history), nudge under Start drive. Row-level
+      security on every table with a JWT-based `current_user_id()` (no `auth` schema dependency);
+      CI probes it as a non-owner role. (PR #22)
 - [ ] **E3. Feed v0.** `/explore`: `public_route_feed` view → cards with mini static map,
       upvote, "Drive this route".
 

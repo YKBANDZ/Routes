@@ -25,14 +25,15 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message || error.name : String(error);
 }
 
-export async function openDriveSession(req: DriveStartRequest): Promise<DriveDbResult> {
+/** Open a session; `userId` is the signed-in driver (E2) or null for anonymous drives. */
+export async function openDriveSession(req: DriveStartRequest, userId: string | null = null): Promise<DriveDbResult> {
   const db = getDb();
   if (!db) return failure("db_unconfigured", "DATABASE_URL is not set.");
   try {
     const rows = await db`
-      INSERT INTO drive_sessions (id, client_id, route_id, candidate_id, source, distance_m, duration_s,
+      INSERT INTO drive_sessions (id, client_id, user_id, route_id, candidate_id, source, distance_m, duration_s,
                                   drive_query, offered, chosen_index, units, simulated, device, started_at)
-      VALUES (${req.id}, ${req.client_id},
+      VALUES (${req.id}, ${req.client_id}, ${userId},
               ${req.route_id ?? (req.candidate.source === "community" ? req.candidate.community_id : null)},
               ${req.candidate.id}, ${req.candidate.source}, ${req.candidate.distance_m}, ${req.candidate.duration_s},
               ${req.query ? db.json(req.query) : null}, ${db.json(req.offered)}, ${req.chosen_index},
