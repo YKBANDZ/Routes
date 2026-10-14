@@ -455,3 +455,14 @@ $$ LANGUAGE plpgsql;
 DROP TRIGGER IF EXISTS drive_events_derive_point ON drive_events;
 CREATE TRIGGER drive_events_derive_point BEFORE INSERT OR UPDATE OF lng, lat ON drive_events
   FOR EACH ROW EXECUTE FUNCTION drive_events_derive_point();
+
+-- =============================================================================
+--  Saved AI routes (Phase 2 E1, 2026-10-14)
+-- =============================================================================
+--  "Start drive" saves the chosen candidate as an unlisted route so the drive
+--  page has a real, shareable id. Alongside the existing provenance columns
+--  (ai_query / ai_model / ai_prompt) the scorer's verdict and the Directions
+--  steps are kept, so the drive screen can rebuild the candidate (cues included)
+--  from the database alone.
+ALTER TABLE routes ADD COLUMN IF NOT EXISTS ai_score jsonb;   -- RouteScore: total, components, metrics
+ALTER TABLE routes ADD COLUMN IF NOT EXISTS steps    jsonb;   -- RouteStep[] (Directions steps); '[]' when unknown

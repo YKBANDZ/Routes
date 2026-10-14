@@ -52,6 +52,8 @@ export interface DriveIntentSummaryProps {
   onBuildRoute?: (query: DriveQuery) => void;
   /** Opens the active drive screen for the selected candidate (D1), with the query's exclusions for the guide back (D3). Omit to hide the button. */
   onStartDrive?: (candidate: RouteCandidate, query: DriveQuery) => void;
+  /** True while the route is being saved before the drive screen opens (E1). */
+  startingDrive?: boolean;
 }
 
 /** "winding_country_lanes" → "winding country lanes" */
@@ -201,6 +203,7 @@ export function DriveIntentSummary({
   onSelectCandidate,
   onBuildRoute,
   onStartDrive,
+  startingDrive = false,
 }: DriveIntentSummaryProps) {
   const { duration, distance } = query;
   const selected = candidates[selectedIndex] ?? null;
@@ -365,11 +368,12 @@ export function DriveIntentSummary({
       {selected && onStartDrive && !isRouting && (
         <button
           type="button"
+          disabled={startingDrive}
           onClick={() => onStartDrive(selected, query)}
-          className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-amber-400 text-sm font-semibold text-zinc-950 transition-colors hover:bg-amber-300"
+          className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-amber-400 text-sm font-semibold text-zinc-950 transition-colors hover:bg-amber-300 disabled:opacity-70"
         >
-          <Navigation className="size-4" aria-hidden="true" />
-          Start drive
+          {startingDrive ? <LoaderCircle className="size-4 animate-spin" aria-hidden="true" /> : <Navigation className="size-4" aria-hidden="true" />}
+          {startingDrive ? "Saving your route…" : "Start drive"}
         </button>
       )}
       {selected && onStartDrive && !isRouting && (
