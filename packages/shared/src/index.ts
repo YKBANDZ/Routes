@@ -7,6 +7,7 @@
 export * from "./accounts";
 export * from "./curation";
 export * from "./drive-query";
+export * from "./feed";
 export * from "./geo";
 export * from "./routes";
 export * from "./smart-tags";

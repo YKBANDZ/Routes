@@ -148,6 +148,39 @@ jobs:
           END $$;
           RESET ROLE;
           SQL
+      - name: Explore feed and votes (E3)
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          -- Mirrors apps/web/src/lib/db/feed.ts and votes.ts: publish the AI route, upvote it, read the feed.
+          UPDATE routes SET visibility = 'public' WHERE source = 'ai_generated';
+          INSERT INTO route_waypoints (route_id, seq, kind, name, point)
+          SELECT id, 0, 'start', 'Ditchling', start_point FROM routes WHERE source = 'ai_generated'
+          ON CONFLICT (route_id, seq) DO NOTHING;
+          INSERT INTO route_votes (route_id, user_id, value)
+          SELECT id, '9a1b2c3d-0000-4000-8000-000000000001', 1 FROM routes WHERE source = 'ai_generated'
+          ON CONFLICT (route_id, user_id) DO UPDATE SET value = EXCLUDED.value;
+          SELECT title, author_handle, origin_label, upvote_count, real_drive_count,
+                 jsonb_array_length(path_preview_geojson->'coordinates') AS preview_points
+            FROM public_route_feed ORDER BY upvote_count DESC, created_at DESC;
+          DO $$
+          DECLARE f record;
+          BEGIN
+            SELECT * INTO f FROM public_route_feed WHERE source = 'ai_generated';
+            IF f IS NULL THEN RAISE EXCEPTION 'the published AI route should be in the feed'; END IF;
+            IF f.upvote_count <> 1 THEN RAISE EXCEPTION 'upvote_count should follow route_votes (got %)', f.upvote_count; END IF;
+            IF f.author_handle <> 'drive_test' THEN RAISE EXCEPTION 'feed should carry the author handle'; END IF;
+            IF f.origin_label <> 'Ditchling' THEN RAISE EXCEPTION 'feed should carry the start waypoint name'; END IF;
+            IF jsonb_array_length(f.path_preview_geojson->'coordinates') < 2 THEN RAISE EXCEPTION 'preview path should keep at least two points'; END IF;
+            IF (SELECT count(*) FROM public_route_feed WHERE id IN (SELECT id FROM routes WHERE visibility <> 'public')) <> 0 THEN
+              RAISE EXCEPTION 'feed must list public routes only';
+            END IF;
+          END $$;
+          DELETE FROM route_votes WHERE user_id = '9a1b2c3d-0000-4000-8000-000000000001';
+          DO $$
+          BEGIN
+            IF (SELECT upvote_count FROM routes WHERE source = 'ai_generated') <> 0 THEN RAISE EXCEPTION 'withdrawing the vote should reset upvote_count'; END IF;
+          END $$;
+          SQL
       - name: Seed community routes
         run: npm run db:seed && npm run db:seed # second run must be a no-op
       - name: Community lookup (the planner's query, C2)

@@ -149,8 +149,16 @@ Phase 1 delivered the AI parsing layer, the planner UI and the data model. Phase
       Share / Publish / Delete, units, sign out, delete history), nudge under Start drive. Row-level
       security on every table with a JWT-based `current_user_id()` (no `auth` schema dependency);
       CI probes it as a non-owner role. (PR #22)
-- [ ] **E3. Feed v0.** `/explore`: `public_route_feed` view → cards with mini static map,
-      upvote, "Drive this route".
+- [x] **E3. Feed v0.** `/explore` (header link): `GET /api/explore?sort=top|new` reads the
+      `public_route_feed` view, redefined after the telemetry tables with `author_id`,
+      `origin_label`, `path_preview_geojson` (`ST_Simplify(path, 0.0003)`) and `real_drive_count`
+      (non-simulated `drive_sessions`), joined with the caller's `route_votes` row. Cards: Mapbox
+      Static Images map (`lib/map/staticMap.ts`: polyline encoder, thinning until the URL fits the
+      8 KB limit, inline SVG without a token; 8 tests), distance / time / loop / origin, blurb,
+      tags, author, drives, upvote, "Drive this route" → `/drive/<id>`.
+      `POST /api/routes/[id]/vote` `{ value: 1 | 0 | -1 }` upserts / deletes the signed-in user's
+      vote on any non-private route; the trigger keeps `upvote_count`. Anonymous visitors see a
+      sign-in link. CI smoke-tests publish → vote → feed → withdraw. (PR #23, stacked on #22)
 
 ## F. Deferred to Phase 3
 

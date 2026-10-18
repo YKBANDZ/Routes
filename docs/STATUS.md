@@ -1,14 +1,17 @@
 # Project status — session handoff
 
-Last updated: 2026-10-14 (E2). Update this file at the end of every session (see `CLAUDE.md`).
+Last updated: 2026-10-18 (E3). Update this file at the end of every session (see `CLAUDE.md`).
 
 ## Where we are
 
 Phase 1 complete. Phase 2 sections A (infrastructure), B (Mapbox) and C (curation engine:
 scorer, community lookup, curate endpoint with AI blurbs, clarifying-question loop) are
 complete, section D (drive screen, turn cues, off-route handling) is built, drive
-telemetry (E0) records every drive, routes are saved and shareable (E1), and drivers can
-sign in and own their routes (E2). All merged into `develop` via PRs #1–#22 with green CI. The first real drive happened on 2026-10-13
+telemetry (E0) records every drive, routes are saved and shareable (E1), drivers can
+sign in and own their routes (E2), and published routes appear on `/explore` with upvotes (E3).
+A–E1 are merged into `develop` via PRs #1–#21 with green CI. **E2 (PR #22) and E3 (PR #23,
+branched from `feature/auth-e2`) are open and green, not merged**: say "merge 22", then
+"merge 23" (its diff shrinks to the E3 commits once #22 is in). The first real drive happened on 2026-10-13
 (web app on a phone through a Cloudflare tunnel): map and position tracked in real time;
 cue advancement and the off-route note were not confirmed by eye (see ISSUES.md #16). `main` still holds only the initial scaffold; promote `develop` →
 `main` once a route has been driven for real with D1–D3.
@@ -75,7 +78,21 @@ cue advancement and the off-route note were not confirmed by eye (see ISSUES.md 
    rows readable; all writes go through the API, which connects as the owner).
    Local test without email: a scratch script can call the admin API
    (`auth.admin.createUser` + `generateLink({ type: "magiclink" })`) and open
-   `/auth/callback?token_hash=<hashed_token>&type=magiclink&next=/me`.
+   `/auth/callback?token_hash=<hashed_token>&type=magiclink&next=/me` (the E3 session did
+   exactly this with a scratch script: `createUser({ email_confirm: true })`, then
+   `generateLink`; the user `explorer@example.com` now exists in Supabase Auth).
+8. Explore feed (E3): "Explore" in the site header → `/explore` →
+   `GET /api/explore?sort=top|new` reads the `public_route_feed` view (public routes only, with
+   the author's handle, the start waypoint name, the path simplified to ~30 m and the count of
+   real drives from telemetry) plus the caller's own `route_votes` row. Each card: a Mapbox
+   Static Images map of the route (`lib/map/staticMap.ts` encodes the thinned path as a
+   polyline and halves the point count until the URL fits Mapbox's 8 KB limit; an inline SVG
+   of the line when there is no token), distance / time / loop / origin, the blurb, up to
+   four tags, `@handle`, "driven N times", the upvote count and "Drive this route"
+   (`/drive/<id>`, which already loads any public route). Signed in, the upvote button toggles
+   `POST /api/routes/[id]/vote` with `{ value: 1 | 0 }` (optimistic; the server's count
+   wins); anonymous visitors get a sign-in link instead. Authors publish from `/me`.
+   Fetched client-side; 50 routes, no pagination or "near me" yet.
 
 ### Curation scorer (C1, `apps/web/src/lib/curation/score.ts`)
 
@@ -112,17 +129,15 @@ on a physical phone. Map, routing and the recorder are not in the mobile app yet
 
 ## In progress
 
-Nothing mid-flight. `develop` is clean at the merge of PR #22 (E2 auth). The user's plan
-(2026-10-14): finish E3, deploy the web app to Vercel so people can use it, then Phase 3
-and the native app.
+Nothing mid-flight in code. Two PRs wait for the user: #22 (E2 auth) and #23 (E3 explore
+feed, stacked on #22). `develop` is at the merge of PR #21. The user's plan (2026-10-14):
+finish E3 (done), deploy the web app to Vercel so people can use it, then Phase 3 and the
+native app. The E3 schema change (the `public_route_feed` view) is already applied to
+Supabase.
 
 ## Next, in order (see `docs/PHASE_2.md` for detail)
 
-1. **E3 explore feed v0**: `/explore` from `public_route_feed` (published routes only;
-   authors publish from `/me`), cards with a static map, distance / time, the blurb,
-   author handle, upvotes and "Drive this route" (opens `/drive/<id>`, which already loads
-   any public or unlisted route). Upvote needs `route_votes` writes through the API
-   (signed-in only). A link to `/explore` in the site header.
+1. **Merge #22 then #23** (user says "merge N"; both are green).
 2. **Deploy**: Vercel project for `apps/web` (transaction pooler on 6543, `NEXT_PUBLIC_*`
    and server secrets), Supabase URL configuration for the production domain (Site URL,
    redirect allow-list), a real SMTP provider for magic links, asymmetric JWT keys
@@ -135,7 +150,11 @@ and the native app.
 5. Mobile parity (Phase 3): sign-in on the phone sends `Authorization: Bearer <access
    token>` to the same API (already accepted), then map + routing + clarifying loop in the
    Plan tab, the drive screen with cues and off-route, and the recorder.
-6. Deferred from C3 (see ISSUES.md #1, #3, #13): `driving-traffic` profile for the final
+6. Feed v1 when there are real routes to show: pagination, "near me" ordering (the view
+   already carries `start_point_geojson`), server rendering of `/explore` for sharing, seed
+   `route_votes` instead of fake counts (ISSUES #20), downvotes if wanted (the API already
+   accepts `-1`).
+7. Deferred from C3 (see ISSUES.md #1, #3, #13): `driving-traffic` profile for the final
    candidates so flow sees congestion; map-match stored community routes to recover
    annotations (which would also give them steps for D2).
 
@@ -214,6 +233,12 @@ Everything a session could not fix is logged with its reason in `docs/ISSUES.md`
 - Authenticated API calls verify the session with a round trip to Supabase Auth because the
   project still signs JWTs with the symmetric secret (ISSUES #19). Magic-link emails are
   capped at 2 per hour on Supabase's built-in SMTP.
+- The seeded community routes carry hand-written `upvote_count`s (Cat and Fiddle 9,
+  Ditchling 4) with no `route_votes` rows, so the first real vote on one resets the count to
+  the sum of actual votes (the Ditchling loop went 4 → 1 → 0 during E3 testing). Cosmetic
+  until the seed writes votes (ISSUES #20).
+- `/explore` is fetched client-side, capped at 50 routes, no pagination, no distance
+  ordering; the Mapbox static images use the public token like the live map does.
 - The Claude Code iOS Simulator panel cannot attach because the Xcode beta bundle has no
   Simulator.app. Headless simctl screenshots work.
 - Open Claude Code sessions in `/Users/e1/Documents/Routes` as the primary folder: the desktop
