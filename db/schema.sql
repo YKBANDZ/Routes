@@ -373,18 +373,8 @@ CREATE OR REPLACE FUNCTION find_candidate_routes(
    LIMIT p_limit;
 $$ LANGUAGE sql STABLE;
 
--- Convenience view for the social feed.
-CREATE OR REPLACE VIEW public_route_feed AS
-SELECT r.id, r.title, r.description, r.source, r.tags,
-       r.distance_m, r.estimated_duration_s, r.is_loop,
-       r.upvote_count, r.review_count, r.drive_count, r.avg_rating,
-       ST_AsGeoJSON(r.start_point)::jsonb AS start_point_geojson,
-       ST_AsGeoJSON(r.bbox)::jsonb        AS bbox_geojson,
-       u.handle AS author_handle, u.display_name AS author_name, u.avatar_url AS author_avatar,
-       r.created_at
-  FROM routes r
-  LEFT JOIN users u ON u.id = r.author_id
- WHERE r.visibility = 'public';
+-- Convenience view for the social feed: defined below the telemetry tables
+-- (Phase 2 E3), because it counts real drives from `drive_sessions`.
 
 -- =============================================================================
 --  Drive telemetry (Phase 2, 2026-10-13)
@@ -538,3 +528,33 @@ CREATE POLICY drive_events_read_own ON drive_events FOR SELECT
 
 CREATE INDEX IF NOT EXISTS drive_sessions_user_started_idx ON drive_sessions (user_id, started_at DESC) WHERE user_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS drive_sessions_route_idx        ON drive_sessions (route_id) WHERE route_id IS NOT NULL;
+
+-- =============================================================================
+--  Explore feed (Phase 2 E3, 2026-10-18)
+-- =============================================================================
+--  `/explore` lists published routes from this view (apps/web/src/lib/db/feed.ts).
+--  Upvotes are `route_votes` rows written by the API for signed-in users
+--  (apps/web/src/lib/db/votes.ts); the trigger above keeps `routes.upvote_count`.
+--
+--  The view runs with its owner's rights, so it reaches `users` and
+--  `drive_sessions` regardless of RLS; it exposes only public routes and the
+--  author's public profile fields. `path_preview_geojson` is the path thinned to
+--  roughly 30 m (ST_Simplify, 0.0003°) for the cards' static map images, which
+--  travel in a URL. `real_drive_count` counts telemetry drives (E0) that were not
+--  simulated; `routes.drive_count` belongs to the Phase 3 recorder.
+CREATE OR REPLACE VIEW public_route_feed AS
+SELECT r.id, r.title, r.description, r.source, r.tags,
+       r.distance_m, r.estimated_duration_s, r.is_loop,
+       r.upvote_count, r.review_count, r.drive_count, r.avg_rating,
+       ST_AsGeoJSON(r.start_point)::jsonb AS start_point_geojson,
+       ST_AsGeoJSON(r.bbox)::jsonb        AS bbox_geojson,
+       u.handle AS author_handle, u.display_name AS author_name, u.avatar_url AS author_avatar,
+       r.created_at,
+       -- Added for E3 (new columns go last: CREATE OR REPLACE VIEW cannot reorder).
+       r.author_id,
+       (SELECT w.name FROM route_waypoints w WHERE w.route_id = r.id AND w.kind = 'start' ORDER BY w.seq LIMIT 1) AS origin_label,
+       ST_AsGeoJSON(ST_Simplify(r.path, 0.0003))::jsonb AS path_preview_geojson,
+       (SELECT count(*)::int FROM drive_sessions s WHERE s.route_id = r.id AND NOT s.simulated) AS real_drive_count
+  FROM routes r
+  LEFT JOIN users u ON u.id = r.author_id
+ WHERE r.visibility = 'public';

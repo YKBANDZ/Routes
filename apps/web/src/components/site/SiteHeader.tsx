@@ -1,11 +1,11 @@
 "use client";
 
 /**
- * Top bar for the planner and account pages (not the drive screen, which is
- * a full-screen map): the wordmark and, on the right, "Sign in" or the
- * signed-in driver linking to My drives.
+ * Top bar for the planner, explore and account pages (not the drive screen,
+ * which is a full-screen map): the wordmark and, on the right, Explore and
+ * "Sign in" or the signed-in driver linking to My drives.
  */
-import { LogIn } from "lucide-react";
+import { Compass, LogIn } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
@@ -34,7 +34,17 @@ export function SiteHeader() {
       <Link href="/" className="text-xs font-semibold uppercase tracking-[0.2em] text-amber-300 hover:text-amber-200">
         Routes
       </Link>
-      <nav aria-label="Account" className="flex min-h-9 items-center gap-2 text-sm">
+      <nav aria-label="Site" className="flex min-h-9 items-center gap-2 text-sm">
+        <Link
+          href="/explore"
+          className={cn(
+            "flex h-9 items-center gap-1.5 rounded-full border px-3 transition-colors",
+            pathname?.startsWith("/explore") ? "border-amber-400/60 text-zinc-100" : "border-zinc-800 text-zinc-300 hover:border-zinc-600 hover:text-zinc-100",
+          )}
+        >
+          <Compass className="size-4" aria-hidden="true" />
+          Explore
+        </Link>
         {me.status === "signed_in" && (
           <Link
             href="/me"
