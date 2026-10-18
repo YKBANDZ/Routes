@@ -1,0 +1,202 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches: [develop, main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Typecheck, lint, build
+    runs-on: ubuntu-latest
+    env:
+      ROUTES_AI_MOCK: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run verify
+
+  schema:
+    name: Apply PostGIS schema
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_USER: routes
+          POSTGRES_PASSWORD: routes
+          POSTGRES_DB: routes
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U routes -d routes"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://routes:routes@localhost:5432/routes
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Apply schema
+        run: npm run db:apply
+      - name: Smoke-test schema
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          INSERT INTO users (handle, display_name) VALUES ('ci', 'CI Driver');
+          INSERT INTO routes (author_id, source, visibility, title, path, tags)
+          SELECT id, 'imported', 'public', 'Brighton seafront',
+                 ST_GeomFromText('LINESTRING(-0.15 50.82, -0.13 50.82, -0.11 50.81)', 4326),
+                 '{coastal,quick}'
+          FROM users WHERE handle = 'ci';
+          SELECT title, round(distance_m) AS metres, is_loop,
+                 ST_AsText(start_point) AS start
+          FROM routes;
+          SELECT count(*) AS candidates
+          FROM find_candidate_routes(ST_SetSRID(ST_MakePoint(-0.15, 50.82), 4326), 2000);
+          SQL
+      - name: Saved AI routes (E1)
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          -- Mirrors apps/web/src/lib/db/savedRoutes.ts: an unlisted AI route with score and steps, read back as GeoJSON.
+          INSERT INTO routes (source, visibility, title, description, path, estimated_duration_s, tags,
+                              curviness_score, scenery_score, ai_query, ai_model, ai_prompt, ai_score, steps)
+          VALUES ('ai_generated', 'unlisted', '30 km loop from Ditchling', 'A local favourite.',
+                  ST_SetSRID(ST_GeomFromGeoJSON('{"type":"LineString","coordinates":[[-0.1144,50.9216],[-0.12,50.93],[-0.1144,50.9216]]}'), 4326),
+                  3600, '{winding_country_lanes,peaceful}', 0.6, 0.4,
+                  '{"intent_summary":"test"}', 'claude-opus-5-5', 'an hour of twisty lanes',
+                  '{"total":0.7,"components":{},"metrics":{}}', '[{"instruction":"Drive west.","maneuver_type":"depart","location":[-0.1144,50.9216],"distance_m":100}]')
+          RETURNING id;
+          SELECT title, is_loop, round(distance_m) AS metres, jsonb_array_length(steps) AS steps, ai_score->>'total' AS score
+            FROM routes WHERE source = 'ai_generated' AND visibility <> 'private';
+          DO $$
+          BEGIN
+            IF (SELECT count(*) FROM routes WHERE source = 'ai_generated' AND jsonb_array_length(steps) = 1) <> 1 THEN
+              RAISE EXCEPTION 'expected the saved AI route with its steps';
+            END IF;
+          END $$;
+          SQL
+      - name: Drive telemetry tables
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          -- Mirrors apps/web/src/lib/db/drives.ts: open a session, append a batch, close it.
+          INSERT INTO drive_sessions (id, client_id, candidate_id, source, distance_m, duration_s, offered, started_at)
+          VALUES ('7c9e6679-7425-40de-944b-e07fc1f90ae7', '7c9e6679-7425-40de-944b-e07fc1f90ae8', 'loop-45', 'generated', 30000, 3600, '[]', now())
+          ON CONFLICT (id) DO NOTHING;
+          INSERT INTO drive_sessions (id, client_id, candidate_id, source, distance_m, duration_s, offered, started_at)
+          VALUES ('7c9e6679-7425-40de-944b-e07fc1f90ae7', '7c9e6679-7425-40de-944b-e07fc1f90ae8', 'loop-45', 'generated', 30000, 3600, '[]', now())
+          ON CONFLICT (id) DO NOTHING; -- idempotent reopen
+          INSERT INTO drive_events (session_id, recorded_at, kind, lng, lat, accuracy_m, heading_deg, speed_mps, along_m, off_route_m, data) VALUES
+            ('7c9e6679-7425-40de-944b-e07fc1f90ae7', now(), 'fix', -0.1144, 50.9216, 5, 270, 20, 120, 3, NULL),
+            ('7c9e6679-7425-40de-944b-e07fc1f90ae7', now(), 'cue', NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"index":1,"maneuver_type":"turn","distance_m":300}'),
+            ('7c9e6679-7425-40de-944b-e07fc1f90ae7', now(), 'end', NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"outcome":"ended","completed_fraction":0.4}');
+          UPDATE drive_sessions SET ended_at = now(), outcome = 'ended', completed_fraction = 0.4
+           WHERE id = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
+          SELECT kind, ST_AsText(point) AS point FROM drive_events ORDER BY id;
+          DO $$
+          BEGIN
+            IF (SELECT count(*) FROM drive_sessions) <> 1 THEN RAISE EXCEPTION 'expected one drive session'; END IF;
+            IF (SELECT point IS NULL FROM drive_events WHERE kind = 'fix') THEN RAISE EXCEPTION 'fix point should be derived from lng/lat'; END IF;
+          END $$;
+          SQL
+      - name: Accounts and row-level security (E2)
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          -- Mirrors apps/web/src/lib/db/users.ts: users.id is the Supabase auth id, author / driver attach on save / start.
+          INSERT INTO users (id, handle, display_name, units, last_seen_at)
+          VALUES ('9a1b2c3d-0000-4000-8000-000000000001', 'drive_test', 'Test Driver', 'mi', now())
+          ON CONFLICT (id) DO UPDATE SET last_seen_at = now();
+          UPDATE routes SET author_id = '9a1b2c3d-0000-4000-8000-000000000001' WHERE source = 'ai_generated';
+          UPDATE drive_sessions SET user_id = '9a1b2c3d-0000-4000-8000-000000000001';
+          -- What Supabase's PostgREST would see with the publishable key: a non-owner role, RLS applied.
+          DO $$ BEGIN CREATE ROLE rls_probe NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+          GRANT USAGE ON SCHEMA public TO rls_probe;
+          GRANT SELECT ON ALL TABLES IN SCHEMA public TO rls_probe;
+          SET ROLE rls_probe;
+          -- Anonymous: public routes only, no telemetry, no profiles.
+          SELECT set_config('request.jwt.claims', '', false);  -- session-level: psql autocommits each statement
+          DO $$
+          BEGIN
+            IF current_user_id() IS NOT NULL THEN RAISE EXCEPTION 'anonymous request should have no user id'; END IF;
+            IF (SELECT count(*) FROM drive_sessions) <> 0 THEN RAISE EXCEPTION 'anonymous must not read drive_sessions'; END IF;
+            IF (SELECT count(*) FROM drive_events) <> 0 THEN RAISE EXCEPTION 'anonymous must not read drive_events'; END IF;
+            IF (SELECT count(*) FROM users) <> 0 THEN RAISE EXCEPTION 'anonymous must not read users'; END IF;
+            IF (SELECT count(*) FROM routes WHERE visibility <> 'public') <> 0 THEN RAISE EXCEPTION 'anonymous must only read public routes'; END IF;
+            IF (SELECT count(*) FROM routes WHERE visibility = 'public') < 1 THEN RAISE EXCEPTION 'public routes should be readable'; END IF;
+          END $$;
+          -- Signed in as the test driver: own rows appear.
+          SELECT set_config('request.jwt.claims', '{"sub":"9a1b2c3d-0000-4000-8000-000000000001","role":"authenticated"}', false);
+          DO $$
+          BEGIN
+            IF current_user_id() IS DISTINCT FROM '9a1b2c3d-0000-4000-8000-000000000001'::uuid THEN RAISE EXCEPTION 'current_user_id() should read the JWT sub'; END IF;
+            IF (SELECT count(*) FROM users) <> 1 THEN RAISE EXCEPTION 'a user should read their own profile only'; END IF;
+            IF (SELECT count(*) FROM drive_sessions) <> 1 THEN RAISE EXCEPTION 'a user should read their own drive sessions'; END IF;
+            IF (SELECT count(*) FROM drive_events) <> 3 THEN RAISE EXCEPTION 'a user should read their own drive events'; END IF;
+            IF (SELECT count(*) FROM routes WHERE visibility = 'unlisted') <> 1 THEN RAISE EXCEPTION 'an author should read their unlisted route'; END IF;
+          END $$;
+          RESET ROLE;
+          SQL
+      - name: Explore feed and votes (E3)
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          -- Mirrors apps/web/src/lib/db/feed.ts and votes.ts: publish the AI route, upvote it, read the feed.
+          UPDATE routes SET visibility = 'public' WHERE source = 'ai_generated';
+          INSERT INTO route_waypoints (route_id, seq, kind, name, point)
+          SELECT id, 0, 'start', 'Ditchling', start_point FROM routes WHERE source = 'ai_generated'
+          ON CONFLICT (route_id, seq) DO NOTHING;
+          INSERT INTO route_votes (route_id, user_id, value)
+          SELECT id, '9a1b2c3d-0000-4000-8000-000000000001', 1 FROM routes WHERE source = 'ai_generated'
+          ON CONFLICT (route_id, user_id) DO UPDATE SET value = EXCLUDED.value;
+          SELECT title, author_handle, origin_label, upvote_count, real_drive_count,
+                 jsonb_array_length(path_preview_geojson->'coordinates') AS preview_points
+            FROM public_route_feed ORDER BY upvote_count DESC, created_at DESC;
+          DO $$
+          DECLARE f record;
+          BEGIN
+            SELECT * INTO f FROM public_route_feed WHERE source = 'ai_generated';
+            IF f IS NULL THEN RAISE EXCEPTION 'the published AI route should be in the feed'; END IF;
+            IF f.upvote_count <> 1 THEN RAISE EXCEPTION 'upvote_count should follow route_votes (got %)', f.upvote_count; END IF;
+            IF f.author_handle <> 'drive_test' THEN RAISE EXCEPTION 'feed should carry the author handle'; END IF;
+            IF f.origin_label <> 'Ditchling' THEN RAISE EXCEPTION 'feed should carry the start waypoint name'; END IF;
+            IF jsonb_array_length(f.path_preview_geojson->'coordinates') < 2 THEN RAISE EXCEPTION 'preview path should keep at least two points'; END IF;
+            IF (SELECT count(*) FROM public_route_feed WHERE id IN (SELECT id FROM routes WHERE visibility <> 'public')) <> 0 THEN
+              RAISE EXCEPTION 'feed must list public routes only';
+            END IF;
+          END $$;
+          DELETE FROM route_votes WHERE user_id = '9a1b2c3d-0000-4000-8000-000000000001';
+          DO $$
+          BEGIN
+            IF (SELECT upvote_count FROM routes WHERE source = 'ai_generated') <> 0 THEN RAISE EXCEPTION 'withdrawing the vote should reset upvote_count'; END IF;
+          END $$;
+          SQL
+      - name: Seed community routes
+        run: npm run db:seed && npm run db:seed # second run must be a no-op
+      - name: Community lookup (the planner's query, C2)
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          -- Mirrors apps/web/src/lib/db/routes.ts: a loop starting within 8 km of Ditchling,
+          -- 20–70 km long, returned with GeoJSON path and start distance.
+          SELECT r.title, round(r.distance_m) AS metres, r.is_loop,
+                 jsonb_array_length((ST_AsGeoJSON(r.path)::jsonb)->'coordinates') AS points,
+                 round(ST_Distance(r.start_point::geography,
+                                   ST_SetSRID(ST_MakePoint(-0.1144, 50.9216), 4326)::geography)) AS start_distance_m
+          FROM find_candidate_routes(ST_SetSRID(ST_MakePoint(-0.1144, 50.9216), 4326), 8000, 20000, 70000, NULL, true, 10) r;
+          DO $$
+          BEGIN
+            IF (SELECT count(*) FROM find_candidate_routes(ST_SetSRID(ST_MakePoint(-0.1144, 50.9216), 4326), 8000, 20000, 70000, NULL, true, 10)) < 1 THEN
+              RAISE EXCEPTION 'expected the seeded Ditchling loop to be found';
+            END IF;
+          END $$;
+          SQL

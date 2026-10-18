@@ -1,0 +1,272 @@
+# Project status — session handoff
+
+Last updated: 2026-10-18 (E3). Update this file at the end of every session (see `CLAUDE.md`).
+
+## Where we are
+
+Phase 1 complete. Phase 2 sections A (infrastructure), B (Mapbox) and C (curation engine:
+scorer, community lookup, curate endpoint with AI blurbs, clarifying-question loop) are
+complete, section D (drive screen, turn cues, off-route handling) is built, drive
+telemetry (E0) records every drive, routes are saved and shareable (E1), drivers can
+sign in and own their routes (E2), and published routes appear on `/explore` with upvotes (E3).
+All merged into `develop` via PRs #1–#23 with green CI (E2 and E3 merged on 2026-10-18). The first real drive happened on 2026-10-13
+(web app on a phone through a Cloudflare tunnel): map and position tracked in real time;
+cue advancement and the off-route note were not confirmed by eye (see ISSUES.md #16). `main` still holds only the initial scaffold; promote `develop` →
+`main` once a route has been driven for real with D1–D3.
+
+### Working end to end today (web, `npm run dev`, http://localhost:3000)
+
+1. Natural-language prompt + smart tags → `POST /api/ai/parse-drive` → Claude (Opus 5.5,
+   structured outputs) → typed `DriveQuery`, rendered as a confirmation card. ~7–14 s.
+   If confidence < 0.6 or the model set a clarifying question, the card asks it with an
+   answer box (max two rounds); the answer is re-sent as `clarifications` and re-parsed.
+   "surprise me" → "Roughly how long would you like to drive for?" → "about an hour of twisty
+   lanes from Macclesfield" → a routable query.
+2. "Build my route" → browser geolocation (or a geocoded named start) →
+   `POST /api/routes/curate` → community routes from `find_candidate_routes()` (start within
+   8 km, length-bounded) scored first; if three fit well Mapbox is skipped, otherwise loop
+   candidates from Mapbox Directions join them, each measured and scored by
+   `lib/curation/score.ts` → one small Claude call writes a one-line blurb per candidate
+   (`lib/ai/writeBlurbs.ts`, ~6 s, soft-fails to no blurb) → candidate picker ranked by
+   `score.total`, showing match %, fit %, the blurb, "twisty N% · open road N% · mostly
+   B-roads", and a Community badge with upvotes and start distance for stored routes →
+   route drawn on the map. 7–12 s total, 0–10 Directions calls (capped at 14).
+   `/api/routes/plan` is the same without blurbs (debug).
+3. Point-to-point with a named destination and must-include waypoints (also scored).
+4. "Start drive" on the selected candidate saves it as an unlisted route (E1,
+   `POST /api/routes/save` → `routes` row with query, score, steps, blurb) and opens
+   `/drive/<routes.id>`: the candidate is also handed over in sessionStorage
+   (`lib/drive/handoff.ts`) for speed, and any tab or device without it loads the route
+   from `GET /api/routes/[id]`, so the link is shareable (Share button on the drive
+   screen). If the save fails the drive still starts under the planner's own id. The
+   page shows a full-screen map
+   with the route, a GPS arrow, a pitched heading-up camera that follows the driver (drag to
+   look around, Recentre to resume), and remaining distance / time / arrival / speed with a
+   progress bar. `lib/drive/progress.ts` snaps each fix to the line (windowed, forward-biased
+   search so loops and doubling-back roads stay monotonic) and is what D2 and D3 build on.
+   Turn cues (D2): `RouteCandidate.steps` → `lib/drive/cues.ts` → a top banner with the
+   maneuver icon, "200 yd" / "0.4 mi" / "now", the instruction and a "then …" line when the
+   next turn is within 300 m; via-point arrive/depart pairs are dropped; community routes
+   (no steps) say "follow the line".
+   Off route (D3): more than 60 m from the line for 10 s → amber "Off route · 350 yd from
+   your drive" banner, countdown and cues frozen at the last on-route point, dashed line to
+   the nearest point on the route ahead; after 60 s or 1 km, "Guide me back" fetches one
+   Directions leg (`/api/routes/rejoin`, honouring `avoid`) as the dashed guide. The planned
+   route is never replaced. Back within 30 m of the line clears it all.
+   Desk testing: append `?sim=1&speed=25` (m/s, optional `&from=<metres>`,
+   `&detour=<start>,<length>,<offset>` in metres, negative offset = west) to the drive URL
+   in development to play a fake GPS along, and off, the route.
+5. Drive telemetry (E0): every Start drive opens a `drive_sessions` row (anonymous
+   `client_id`, candidate, offered candidates, query, device, `simulated`) and streams
+   `drive_events` (1 Hz fixes, cues, off-route, guide, end) through `POST /api/drives` and
+   `POST /api/drives/[id]/events`. Simulated drives are flagged, so filter
+   `simulated = false` for real data. Read it with SQL on Supabase, e.g.
+   `SELECT outcome, count(*) FROM drive_sessions WHERE NOT simulated GROUP BY 1`.
+6. `GET /api/health` reports ai / db / maps status (all green with current `.env.local`).
+7. Accounts (E2): "Sign in" in the site header → `/sign-in` → email magic link (Google and
+   Apple appear once their providers are enabled in Supabase; the page reads the project's
+   public settings). The link lands on `/auth/callback`, which sets the session cookie
+   (`@supabase/ssr`) and sends the browser on to `next`. Every API route resolves the caller
+   with `lib/auth/user.ts` (cookie or `Authorization: Bearer`, verified via `getClaims`) and
+   upserts the `users` row (`users.id` = Supabase auth id, handle from the email). Saving a
+   route sets `author_id`, starting a drive sets `drive_sessions.user_id`. `/me` lists the
+   driver's saved routes with Drive / Share / Publish (visibility `public`) / Delete, a
+   units preference, sign out and "Delete my drive history". Anonymous use still works
+   exactly as before. Row-level security is on for every table (public routes and own
+   rows readable; all writes go through the API, which connects as the owner).
+   Local test without email: a scratch script can call the admin API
+   (`auth.admin.createUser` + `generateLink({ type: "magiclink" })`) and open
+   `/auth/callback?token_hash=<hashed_token>&type=magiclink&next=/me` (the E3 session did
+   exactly this with a scratch script: `createUser({ email_confirm: true })`, then
+   `generateLink`; the user `explorer@example.com` now exists in Supabase Auth).
+8. Explore feed (E3): "Explore" in the site header → `/explore` →
+   `GET /api/explore?sort=top|new` reads the `public_route_feed` view (public routes only, with
+   the author's handle, the start waypoint name, the path simplified to ~30 m and the count of
+   real drives from telemetry) plus the caller's own `route_votes` row. Each card: a Mapbox
+   Static Images map of the route (`lib/map/staticMap.ts` encodes the thinned path as a
+   polyline and halves the point count until the URL fits Mapbox's 8 KB limit; an inline SVG
+   of the line when there is no token), distance / time / loop / origin, the blurb, up to
+   four tags, `@handle`, "driven N times", the upvote count and "Drive this route"
+   (`/drive/<id>`, which already loads any public route). Signed in, the upvote button toggles
+   `POST /api/routes/[id]/vote` with `{ value: 1 | 0 }` (optimistic; the server's count
+   wins); anonymous visitors get a sign-in link instead. Authors publish from `/me`.
+   Fetched client-side; 50 routes, no pagination or "near me" yet.
+
+### Curation scorer (C1, `apps/web/src/lib/curation/score.ts`)
+
+- `measureRoute(route)` → `RouteMetrics`: curviness (bearing-change density + windowed
+  sinuosity, measured on open-road segments only, junction turns and roundabout/U-turn spins
+  dropped), road-class shares (Mapbox Streets v8 classes via step intersections), built-up
+  share (posted 20/30 mph limits → class → expected speed), escape/return corridor (km and
+  minutes), speed bands, speed-to-limit ratio, scenery proxy (elevation hook ready, no
+  terrain source yet).
+- `scoreRoute(query, metrics, fit)` → `RouteScore`: weighted mean of fit (×2), curviness,
+  roads (archetype affinities), urban, flow (crawl share only: the driving profile's speeds
+  reflect geometry, not traffic), scenery (×scenery_priority).
+- Calibrated on four recorded Mapbox routes in `__fixtures__/` (Cat and Fiddle 0.76
+  curviness, Ditchling Weald loop 0.22, M23 0.03, Brighton city loop 0.37 open-road portion
+  but 62 % built-up). 56 tests: `npm test` (node:test via tsx), part of `npm run verify`.
+
+### Mobile (`apps/mobile`)
+
+Expo SDK 57 + Expo Router scaffold with Plan / Record / Explore / Status tabs. Plan calls
+the parse API with the shared tags; Status calls `/api/health`. First native dev build
+succeeded with the Xcode 27 beta and ran on the iPhone 17 Pro simulator. Not yet installed
+on a physical phone. Map, routing and the recorder are not in the mobile app yet.
+`RouteCandidate` now carries `score`; the mobile Plan screen does not display it yet.
+
+### Accounts and environment (values in `apps/web/.env.local` only)
+
+| Service | State |
+|---|---|
+| Anthropic | Key set, credits added, live parse verified. |
+| Mapbox | Public token set and validated (geocoding, directions with annotations, map tiles). |
+| Supabase | Project in eu-west-1 (Ireland). PostGIS 3.3.7, full schema applied (10 tables, RLS on since E2). `DATABASE_URL` is the IPv4 **session pooler** (port 5432) since 2026-10-12; health green, `npm run db:seed` run, community lookup verified live (Ditchling loop returned). Use the **transaction pooler** (port 6543) in Vercel's env when deploying. Publishable key and secret key set; `NEXT_PUBLIC_SUPABASE_URL` corrected to the project URL on 2026-10-14 (it held the `/rest/v1/` service URL). Auth: **email magic link works** (built-in SMTP, 2 emails/hour); **Google and Apple not configured** (ISSUES #10, steps below); JWT signing is the legacy symmetric secret and the redirect allow-list is untouched (ISSUES #19). |
+| Vercel | Not set up yet. |
+| Apple Developer / Google Play | Not set up yet. |
+
+## In progress
+
+Nothing mid-flight. `develop` is clean at the merge of PR #23 (E3 explore feed; #22 E2 auth
+went in just before it). The user's plan (2026-10-14): finish E3 (done), deploy the web app
+to Vercel so people can use it, then Phase 3 and the native app. The schema on Supabase
+matches `db/schema.sql` as of E3.
+
+## Next, in order (see `docs/PHASE_2.md` for detail)
+
+1. **Deploy**: Vercel project for `apps/web` (transaction pooler on 6543, `NEXT_PUBLIC_*`
+   and server secrets), Supabase URL configuration for the production domain (Site URL,
+   redirect allow-list), a real SMTP provider for magic links, asymmetric JWT keys
+   (ISSUES #19), then promote `develop` → `main`. The DB-backed geocode / Directions cache
+   (ISSUES #5) matters once there is more than one instance.
+2. **Google and Apple sign-in** once the credentials exist (ISSUES #10; steps below).
+3. **Second real drive** with D2 + D3 on the phone (ISSUES.md #16): confirm cues flip at
+   the right moment, leave the route on purpose and watch the off-route banner, the dashed
+   line and "Guide me back". Tune `OFF_ROUTE_M` / `CUE_PASSED_M` from that.
+4. Mobile parity (Phase 3): sign-in on the phone sends `Authorization: Bearer <access
+   token>` to the same API (already accepted), then map + routing + clarifying loop in the
+   Plan tab, the drive screen with cues and off-route, and the recorder.
+5. Feed v1 when there are real routes to show: pagination, "near me" ordering (the view
+   already carries `start_point_geojson`), server rendering of `/explore` for sharing, seed
+   `route_votes` instead of fake counts (ISSUES #20), downvotes if wanted (the API already
+   accepts `-1`).
+6. Deferred from C3 (see ISSUES.md #1, #3, #13): `driving-traffic` profile for the final
+   candidates so flow sees congestion; map-match stored community routes to recover
+   annotations (which would also give them steps for D2).
+
+## Enabling Google and Apple sign-in (user action, ISSUES #10)
+
+The code is done; each provider is a dashboard job. Supabase's callback URL for both is
+`https://<project-ref>.supabase.co/auth/v1/callback` (shown on each provider's page under
+Authentication → Providers in the Supabase dashboard).
+
+**Google** (about 15 minutes, free):
+1. https://console.cloud.google.com → create a project "Routes" (or reuse one).
+2. APIs & Services → OAuth consent screen → External → app name "Routes", support email,
+   developer email → save. Scopes: leave default (email, profile, openid). Add yourself as a
+   test user while the app is in "Testing"; publish the app before launch so any Google
+   account can sign in.
+3. APIs & Services → Credentials → Create credentials → OAuth client ID → Web application.
+   Authorised JavaScript origins: `http://localhost:3000` and the production URL.
+   Authorised redirect URIs: the Supabase callback URL above. Create → copy the Client ID
+   and Client secret.
+4. Supabase dashboard → Authentication → Providers → Google → enable, paste Client ID and
+   Client secret → Save.
+5. Reload `/sign-in`: "Continue with Google" appears on its own.
+
+**Apple** (needs the paid Apple Developer account; about 30 minutes):
+1. https://developer.apple.com/account → Certificates, Identifiers & Profiles →
+   Identifiers → + → App IDs → App → bundle id (decide ISSUES #11 first, e.g.
+   `com.routes.app`) → tick "Sign in with Apple" → register.
+2. Identifiers → + → Services IDs → identifier like `com.routes.web`, description
+   "Routes web" → register → open it → tick "Sign in with Apple" → Configure → primary App
+   ID = the App ID above; Domains: `<project-ref>.supabase.co`; Return URLs: the Supabase
+   callback URL → Save.
+3. Keys → + → name "Routes Sign in with Apple" → tick "Sign in with Apple" → Configure →
+   choose the App ID → Register → download the `.p8` file once (keep it safe) and note the
+   Key ID. Note the Team ID from the account's membership page.
+4. Supabase dashboard → Authentication → Providers → Apple → enable. Client IDs: the
+   Services ID (`com.routes.web`; add the App ID too for the native app later). Secret key:
+   Supabase needs a client secret JWT generated from the `.p8`, Team ID, Key ID and the
+   Services ID; the provider page links to Supabase's generator instructions (the secret
+   expires every 6 months and must be regenerated). Save.
+5. Reload `/sign-in`: "Continue with Apple" appears.
+
+**Both**: Authentication → URL Configuration → Site URL = the production URL once deployed,
+Redirect URLs = `http://localhost:3000/**` and `https://<production-domain>/**`.
+
+## Known issues
+
+Everything a session could not fix is logged with its reason in `docs/ISSUES.md`. Summary:
+
+- City-centre origins with a short time budget: "an hour from Brighton" now yields a loop
+  that leaves town (28 km / 68 min, heading north-west) instead of 12 mi on the seafront,
+  but Mapbox's typical-speed model charges ~17 min each way to clear Brighton, so an hour
+  buys little open road; the fit score says so honestly. 50 miles from Brighton gives
+  78–82 % open-road loops. Rural origins (Ditchling, Macclesfield) are unaffected and good.
+- Mapbox `driving` durations are pessimistic on UK A/B roads (Cat and Fiddle at 37 km/h
+  average). `ASSUMED_SPEED_KMH` is 45 for the first loop guess; the correction passes use
+  the measured durations.
+- Claude parse latency is 7–14 s on Opus 5.5 at low effort, and the C3 blurb call adds
+  ~6 s to "Build my route". Acceptable for now; consider `claude-sonnet-5-5` for these
+  calls if it becomes a UX problem (set `ROUTES_AI_MODEL`; both calls share it).
+- Geocode and Directions caches are in-memory per server instance; fine locally, needs a DB
+  cache before multi-instance deployment.
+- No terrain source yet, so the scenery score has no elevation term and coastal / forest /
+  mountain archetypes lean on the minor-road mix.
+- The drive screen has only run on simulated GPS; heading availability, accuracy and the
+  wake lock on a real phone are unverified (ISSUES.md #16). The `?sim=1` playback is
+  development-only (`NODE_ENV !== "production"`).
+- Turn cues are text and icon only: no voice, and Mapbox's instruction wording is shown as
+  is ("Turn left onto High Street/B2112."). Community routes have no steps until they are
+  map-matched or saved with them (E1).
+- In the desktop app's browser pane, a hidden pane throttles the page's timers, so the
+  simulated drive crawls and screenshots go stale; `document.body.textContent` still reads
+  the live state.
+- Routes saved before E2 (and by anonymous drivers) have no author, so nobody can edit or
+  delete them; anyone with the link can drive an unlisted route (by design). Community
+  routes are not re-saved; their existing id is used.
+- Authenticated API calls verify the session with a round trip to Supabase Auth because the
+  project still signs JWTs with the symmetric secret (ISSUES #19). Magic-link emails are
+  capped at 2 per hour on Supabase's built-in SMTP.
+- The seeded community routes carry hand-written `upvote_count`s (Cat and Fiddle 9,
+  Ditchling 4) with no `route_votes` rows, so the first real vote on one resets the count to
+  the sum of actual votes (the Ditchling loop went 4 → 1 → 0 during E3 testing). Cosmetic
+  until the seed writes votes (ISSUES #20).
+- `/explore` is fetched client-side, capped at 50 routes, no pagination, no distance
+  ordering; the Mapbox static images use the public token like the live map does.
+- The Claude Code iOS Simulator panel cannot attach because the Xcode beta bundle has no
+  Simulator.app. Headless simctl screenshots work.
+- Open Claude Code sessions in `/Users/e1/Documents/Routes` as the primary folder: the desktop
+  app's preview server and PR binding only work from the primary folder's `.claude/launch.json`
+  and origin remote.
+
+## Open questions for the user
+
+- Google OAuth client and Sign in with Apple credentials for Supabase Auth (steps above).
+- Supabase dashboard settings for E2: redirect allow-list, asymmetric JWT keys, SMTP
+  provider (ISSUES #19).
+- iOS bundle identifier: `com.routes.mobile` is a placeholder; decide before TestFlight.
+- Elevation source for scenery: Mapbox Terrain-RGB tiles (decode PNG server-side) or the
+  Tilequery API on contours; both cost calls per route.
+
+## Testing on the phone
+
+Browsers only allow GPS and the wake lock over HTTPS, and a real drive leaves home Wi-Fi,
+so the phone needs a public URL in front of the Mac (`cloudflared` is installed via Homebrew):
+
+```bash
+cd /Users/e1/Documents/Routes && npm run build --workspace apps/web
+cd /Users/e1/Documents/Routes && caffeinate -i npm run start --workspace apps/web
+cloudflared tunnel --url http://localhost:3000          # second terminal; prints the https URL
+```
+
+Open the URL on the phone, plan from where you are, Start drive, allow location. Keep the
+laptop open and on power. Simulated playback (`?sim=1`) is development-only, so the phone
+test is real GPS. Stop both processes afterwards. The session's docs on the first drive
+are in ISSUES.md #16.
+
+## How to resume in a fresh session
+
+Open Claude Code in `/Users/e1/Documents/Routes` and say:
+"Read CLAUDE.md and docs/STATUS.md, then continue with the next item."
