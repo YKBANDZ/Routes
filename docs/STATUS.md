@@ -9,9 +9,7 @@ scorer, community lookup, curate endpoint with AI blurbs, clarifying-question lo
 complete, section D (drive screen, turn cues, off-route handling) is built, drive
 telemetry (E0) records every drive, routes are saved and shareable (E1), drivers can
 sign in and own their routes (E2), and published routes appear on `/explore` with upvotes (E3).
-A–E1 are merged into `develop` via PRs #1–#21 with green CI. **E2 (PR #22) and E3 (PR #23,
-branched from `feature/auth-e2`) are open and green, not merged**: say "merge 22", then
-"merge 23" (its diff shrinks to the E3 commits once #22 is in). The first real drive happened on 2026-10-13
+All merged into `develop` via PRs #1–#23 with green CI (E2 and E3 merged on 2026-10-18). The first real drive happened on 2026-10-13
 (web app on a phone through a Cloudflare tunnel): map and position tracked in real time;
 cue advancement and the off-route note were not confirmed by eye (see ISSUES.md #16). `main` still holds only the initial scaffold; promote `develop` →
 `main` once a route has been driven for real with D1–D3.
@@ -129,32 +127,30 @@ on a physical phone. Map, routing and the recorder are not in the mobile app yet
 
 ## In progress
 
-Nothing mid-flight in code. Two PRs wait for the user: #22 (E2 auth) and #23 (E3 explore
-feed, stacked on #22). `develop` is at the merge of PR #21. The user's plan (2026-10-14):
-finish E3 (done), deploy the web app to Vercel so people can use it, then Phase 3 and the
-native app. The E3 schema change (the `public_route_feed` view) is already applied to
-Supabase.
+Nothing mid-flight. `develop` is clean at the merge of PR #23 (E3 explore feed; #22 E2 auth
+went in just before it). The user's plan (2026-10-14): finish E3 (done), deploy the web app
+to Vercel so people can use it, then Phase 3 and the native app. The schema on Supabase
+matches `db/schema.sql` as of E3.
 
 ## Next, in order (see `docs/PHASE_2.md` for detail)
 
-1. **Merge #22 then #23** (user says "merge N"; both are green).
-2. **Deploy**: Vercel project for `apps/web` (transaction pooler on 6543, `NEXT_PUBLIC_*`
+1. **Deploy**: Vercel project for `apps/web` (transaction pooler on 6543, `NEXT_PUBLIC_*`
    and server secrets), Supabase URL configuration for the production domain (Site URL,
    redirect allow-list), a real SMTP provider for magic links, asymmetric JWT keys
    (ISSUES #19), then promote `develop` → `main`. The DB-backed geocode / Directions cache
    (ISSUES #5) matters once there is more than one instance.
-3. **Google and Apple sign-in** once the credentials exist (ISSUES #10; steps below).
-4. **Second real drive** with D2 + D3 on the phone (ISSUES.md #16): confirm cues flip at
+2. **Google and Apple sign-in** once the credentials exist (ISSUES #10; steps below).
+3. **Second real drive** with D2 + D3 on the phone (ISSUES.md #16): confirm cues flip at
    the right moment, leave the route on purpose and watch the off-route banner, the dashed
    line and "Guide me back". Tune `OFF_ROUTE_M` / `CUE_PASSED_M` from that.
-5. Mobile parity (Phase 3): sign-in on the phone sends `Authorization: Bearer <access
+4. Mobile parity (Phase 3): sign-in on the phone sends `Authorization: Bearer <access
    token>` to the same API (already accepted), then map + routing + clarifying loop in the
    Plan tab, the drive screen with cues and off-route, and the recorder.
-6. Feed v1 when there are real routes to show: pagination, "near me" ordering (the view
+5. Feed v1 when there are real routes to show: pagination, "near me" ordering (the view
    already carries `start_point_geojson`), server rendering of `/explore` for sharing, seed
    `route_votes` instead of fake counts (ISSUES #20), downvotes if wanted (the API already
    accepts `-1`).
-7. Deferred from C3 (see ISSUES.md #1, #3, #13): `driving-traffic` profile for the final
+6. Deferred from C3 (see ISSUES.md #1, #3, #13): `driving-traffic` profile for the final
    candidates so flow sees congestion; map-match stored community routes to recover
    annotations (which would also give them steps for D2).
 
