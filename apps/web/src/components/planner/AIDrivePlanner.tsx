@@ -20,6 +20,7 @@ import type { DriveQuery, RouteCandidate, SaveRouteResponse } from "@routes/shar
 
 import { useDrivePlanner } from "@/hooks/useDrivePlanner";
 import { useRoutePlanner } from "@/hooks/useRoutePlanner";
+import { useCurrentUser } from "@/lib/auth/currentUser";
 import { stashCandidate } from "@/lib/drive/handoff";
 import { saveRequestFor } from "@/lib/routes/saved";
 import { summariseCandidate } from "@/lib/telemetry/batcher";
@@ -67,6 +68,7 @@ export function AIDrivePlanner() {
   const { state, setPrompt, toggleTag, submit, answerClarification, cancel, reset: resetIntent, canSubmit } = useDrivePlanner();
   const routing = useRoutePlanner();
   const router = useRouter();
+  const me = useCurrentUser();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const isLoading = state.status === "loading";
 
@@ -125,10 +127,9 @@ export function AIDrivePlanner() {
   );
 
   return (
-    <div className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-4 pb-16 pt-10 sm:pt-16">
-      {/* Headline ----------------------------------------------------------- */}
+    <div className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-4 pb-16 pt-8 sm:pt-14">
+      {/* Headline (the wordmark is in the site header) ----------------------- */}
       <header className="flex flex-col gap-2">
-        <span className="text-xs font-semibold uppercase tracking-[0.2em] text-amber-300">Routes</span>
         <h1 className="text-3xl font-semibold tracking-tight text-zinc-50 sm:text-4xl">
           Don&apos;t know where to drive?
         </h1>
@@ -309,6 +310,8 @@ export function AIDrivePlanner() {
             onBuildRoute={routing.build}
             onStartDrive={startDrive}
             startingDrive={startingDrive}
+            signedIn={me.status === "loading" ? null : me.status === "signed_in"}
+            units={me.status === "signed_in" ? me.user.units : undefined}
           />
         )}
       </AnimatePresence>

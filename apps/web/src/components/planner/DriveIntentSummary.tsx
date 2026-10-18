@@ -9,6 +9,7 @@
  */
 import { motion } from "framer-motion";
 import { Ban, Clock, CircleHelp, Gauge, LoaderCircle, MessageCircleReply, Milestone, Navigation, Route, Sparkles, Users } from "lucide-react";
+import Link from "next/link";
 import { useState, type FormEvent } from "react";
 
 import {
@@ -54,6 +55,8 @@ export interface DriveIntentSummaryProps {
   onStartDrive?: (candidate: RouteCandidate, query: DriveQuery) => void;
   /** True while the route is being saved before the drive screen opens (E1). */
   startingDrive?: boolean;
+  /** Whether the driver is signed in (E2): decides the note under Start drive. Null while unknown. */
+  signedIn?: boolean | null;
 }
 
 /** "winding_country_lanes" → "winding country lanes" */
@@ -204,6 +207,7 @@ export function DriveIntentSummary({
   onBuildRoute,
   onStartDrive,
   startingDrive = false,
+  signedIn = null,
 }: DriveIntentSummaryProps) {
   const { duration, distance } = query;
   const selected = candidates[selectedIndex] ?? null;
@@ -377,7 +381,24 @@ export function DriveIntentSummary({
         </button>
       )}
       {selected && onStartDrive && !isRouting && (
-        <p className="-mt-2 text-center text-[11px] text-zinc-500">Drives are logged anonymously to improve the routing.</p>
+        <p className="-mt-2 text-center text-[11px] text-zinc-500">
+          {signedIn ? (
+            "This drive is saved to My drives. Drives are logged to improve the routing."
+          ) : (
+            <>
+              Drives are logged anonymously to improve the routing.
+              {signedIn === false && (
+                <>
+                  {" "}
+                  <Link href="/sign-in?next=%2F" className="text-amber-300/90 underline-offset-2 hover:underline">
+                    Sign in
+                  </Link>{" "}
+                  to find this drive again later.
+                </>
+              )}
+            </>
+          )}
+        </p>
       )}
 
       <button

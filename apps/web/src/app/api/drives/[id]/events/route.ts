@@ -12,6 +12,7 @@ import { NextResponse } from "next/server";
 
 import { DriveEventsRequestSchema, type DriveTelemetryResponse } from "@routes/shared";
 
+import { currentUser } from "@/lib/auth/user";
 import { appendDriveEvents, openDriveSession } from "@/lib/db/drives";
 
 import { STATUS_BY_CODE } from "../../route";
@@ -42,7 +43,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     if (start.id !== id || start.client_id !== parsed.data.client_id) {
       return NextResponse.json({ ok: false, error: { code: "invalid_request", message: "start.id / start.client_id must match the request." } }, { status: 400 });
     }
-    const opened = await openDriveSession(start);
+    const user = await currentUser(request);
+    const opened = await openDriveSession(start, user?.id ?? null);
     if (!opened.ok) return NextResponse.json({ ok: false, error: { code: opened.code, message: opened.message } }, { status: STATUS_BY_CODE[opened.code] });
   }
   const result = await appendDriveEvents(id, parsed.data.client_id, parsed.data.events);

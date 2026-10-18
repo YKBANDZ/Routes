@@ -466,3 +466,75 @@ CREATE TRIGGER drive_events_derive_point BEFORE INSERT OR UPDATE OF lng, lat ON 
 --  from the database alone.
 ALTER TABLE routes ADD COLUMN IF NOT EXISTS ai_score jsonb;   -- RouteScore: total, components, metrics
 ALTER TABLE routes ADD COLUMN IF NOT EXISTS steps    jsonb;   -- RouteStep[] (Directions steps); '[]' when unknown
+
+-- =============================================================================
+--  Accounts and row-level security (Phase 2 E2, 2026-10-14)
+-- =============================================================================
+--  Sign-in is Supabase Auth (Google, Apple, email magic link). `users.id` IS the
+--  Supabase auth user id: the API upserts the profile row on the first
+--  authenticated request (apps/web/src/lib/db/users.ts), so this schema needs no
+--  reference to the `auth` schema and still applies to plain PostGIS in CI.
+--
+--  The web API talks to Postgres as the owner role through DATABASE_URL, which
+--  bypasses RLS; the policies below are for Supabase's PostgREST, which exposes
+--  every table in `public` to anyone holding the publishable key. Without them a
+--  browser could read every drive's GPS fixes. Reads are allowed for public
+--  routes and for a user's own rows; there are no write policies, so all writes
+--  go through the API.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS last_seen_at timestamptz;
+
+-- The signed-in user's id from the request JWT (what Supabase's auth.uid() does),
+-- in `public` so it exists without the `auth` schema. NULL for anonymous requests.
+CREATE OR REPLACE FUNCTION current_user_id() RETURNS uuid AS $$
+  SELECT (NULLIF(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub')::uuid
+$$ LANGUAGE sql STABLE;
+
+ALTER TABLE users            ENABLE ROW LEVEL SECURITY;
+ALTER TABLE routes           ENABLE ROW LEVEL SECURITY;
+ALTER TABLE route_waypoints  ENABLE ROW LEVEL SECURITY;
+ALTER TABLE route_votes      ENABLE ROW LEVEL SECURITY;
+ALTER TABLE route_reviews    ENABLE ROW LEVEL SECURITY;
+ALTER TABLE route_drives     ENABLE ROW LEVEL SECURITY;
+ALTER TABLE drive_recordings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE recording_points ENABLE ROW LEVEL SECURITY;
+ALTER TABLE drive_sessions   ENABLE ROW LEVEL SECURITY;
+ALTER TABLE drive_events     ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS users_read_own ON users;
+CREATE POLICY users_read_own ON users FOR SELECT USING (id = current_user_id());
+
+DROP POLICY IF EXISTS routes_read_public_or_own ON routes;
+CREATE POLICY routes_read_public_or_own ON routes FOR SELECT
+  USING (visibility = 'public' OR author_id = current_user_id());
+
+DROP POLICY IF EXISTS route_waypoints_read ON route_waypoints;
+CREATE POLICY route_waypoints_read ON route_waypoints FOR SELECT
+  USING (EXISTS (SELECT 1 FROM routes r WHERE r.id = route_id AND (r.visibility = 'public' OR r.author_id = current_user_id())));
+
+DROP POLICY IF EXISTS route_votes_read_own ON route_votes;
+CREATE POLICY route_votes_read_own ON route_votes FOR SELECT USING (user_id = current_user_id());
+
+DROP POLICY IF EXISTS route_reviews_read ON route_reviews;
+CREATE POLICY route_reviews_read ON route_reviews FOR SELECT
+  USING (EXISTS (SELECT 1 FROM routes r WHERE r.id = route_id AND r.visibility = 'public') OR user_id = current_user_id());
+
+DROP POLICY IF EXISTS route_drives_read_own ON route_drives;
+CREATE POLICY route_drives_read_own ON route_drives FOR SELECT USING (user_id = current_user_id());
+
+DROP POLICY IF EXISTS drive_recordings_read_own ON drive_recordings;
+CREATE POLICY drive_recordings_read_own ON drive_recordings FOR SELECT USING (user_id = current_user_id());
+
+DROP POLICY IF EXISTS recording_points_read_own ON recording_points;
+CREATE POLICY recording_points_read_own ON recording_points FOR SELECT
+  USING (EXISTS (SELECT 1 FROM drive_recordings d WHERE d.id = recording_id AND d.user_id = current_user_id()));
+
+DROP POLICY IF EXISTS drive_sessions_read_own ON drive_sessions;
+CREATE POLICY drive_sessions_read_own ON drive_sessions FOR SELECT
+  USING (user_id IS NOT NULL AND user_id = current_user_id());
+
+DROP POLICY IF EXISTS drive_events_read_own ON drive_events;
+CREATE POLICY drive_events_read_own ON drive_events FOR SELECT
+  USING (EXISTS (SELECT 1 FROM drive_sessions s WHERE s.id = session_id AND s.user_id IS NOT NULL AND s.user_id = current_user_id()));
+
+CREATE INDEX IF NOT EXISTS drive_sessions_user_started_idx ON drive_sessions (user_id, started_at DESC) WHERE user_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS drive_sessions_route_idx        ON drive_sessions (route_id) WHERE route_id IS NOT NULL;

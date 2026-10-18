@@ -1,14 +1,14 @@
 # Project status — session handoff
 
-Last updated: 2026-10-14. Update this file at the end of every session (see `CLAUDE.md`).
+Last updated: 2026-10-14 (E2). Update this file at the end of every session (see `CLAUDE.md`).
 
 ## Where we are
 
 Phase 1 complete. Phase 2 sections A (infrastructure), B (Mapbox) and C (curation engine:
 scorer, community lookup, curate endpoint with AI blurbs, clarifying-question loop) are
 complete, section D (drive screen, turn cues, off-route handling) is built, drive
-telemetry (E0) records every drive, and routes are saved and shareable (E1). All merged
-into `develop` via PRs #1–#20 with green CI. The first real drive happened on 2026-10-13
+telemetry (E0) records every drive, routes are saved and shareable (E1), and drivers can
+sign in and own their routes (E2). All merged into `develop` via PRs #1–#22 with green CI. The first real drive happened on 2026-10-13
 (web app on a phone through a Cloudflare tunnel): map and position tracked in real time;
 cue advancement and the off-route note were not confirmed by eye (see ISSUES.md #16). `main` still holds only the initial scaffold; promote `develop` →
 `main` once a route has been driven for real with D1–D3.
@@ -62,6 +62,20 @@ cue advancement and the off-route note were not confirmed by eye (see ISSUES.md 
    `simulated = false` for real data. Read it with SQL on Supabase, e.g.
    `SELECT outcome, count(*) FROM drive_sessions WHERE NOT simulated GROUP BY 1`.
 6. `GET /api/health` reports ai / db / maps status (all green with current `.env.local`).
+7. Accounts (E2): "Sign in" in the site header → `/sign-in` → email magic link (Google and
+   Apple appear once their providers are enabled in Supabase; the page reads the project's
+   public settings). The link lands on `/auth/callback`, which sets the session cookie
+   (`@supabase/ssr`) and sends the browser on to `next`. Every API route resolves the caller
+   with `lib/auth/user.ts` (cookie or `Authorization: Bearer`, verified via `getClaims`) and
+   upserts the `users` row (`users.id` = Supabase auth id, handle from the email). Saving a
+   route sets `author_id`, starting a drive sets `drive_sessions.user_id`. `/me` lists the
+   driver's saved routes with Drive / Share / Publish (visibility `public`) / Delete, a
+   units preference, sign out and "Delete my drive history". Anonymous use still works
+   exactly as before. Row-level security is on for every table (public routes and own
+   rows readable; all writes go through the API, which connects as the owner).
+   Local test without email: a scratch script can call the admin API
+   (`auth.admin.createUser` + `generateLink({ type: "magiclink" })`) and open
+   `/auth/callback?token_hash=<hashed_token>&type=magiclink&next=/me`.
 
 ### Curation scorer (C1, `apps/web/src/lib/curation/score.ts`)
 
@@ -92,31 +106,79 @@ on a physical phone. Map, routing and the recorder are not in the mobile app yet
 |---|---|
 | Anthropic | Key set, credits added, live parse verified. |
 | Mapbox | Public token set and validated (geocoding, directions with annotations, map tiles). |
-| Supabase | Project in eu-west-1 (Ireland). PostGIS 3.3.7, full schema applied (8 tables). `DATABASE_URL` is the IPv4 **session pooler** (port 5432) since 2026-10-12; health green, `npm run db:seed` run, community lookup verified live (Ditchling loop returned). Use the **transaction pooler** (port 6543) in Vercel's env when deploying. Publishable key and secret key set. Auth providers (Google, Apple, email) **not configured yet**. |
+| Supabase | Project in eu-west-1 (Ireland). PostGIS 3.3.7, full schema applied (10 tables, RLS on since E2). `DATABASE_URL` is the IPv4 **session pooler** (port 5432) since 2026-10-12; health green, `npm run db:seed` run, community lookup verified live (Ditchling loop returned). Use the **transaction pooler** (port 6543) in Vercel's env when deploying. Publishable key and secret key set; `NEXT_PUBLIC_SUPABASE_URL` corrected to the project URL on 2026-10-14 (it held the `/rest/v1/` service URL). Auth: **email magic link works** (built-in SMTP, 2 emails/hour); **Google and Apple not configured** (ISSUES #10, steps below); JWT signing is the legacy symmetric secret and the redirect allow-list is untouched (ISSUES #19). |
 | Vercel | Not set up yet. |
 | Apple Developer / Google Play | Not set up yet. |
 
 ## In progress
 
-Nothing mid-flight. `develop` is clean at the merge of PR #20 (E1 saved routes).
+Nothing mid-flight. `develop` is clean at the merge of PR #22 (E2 auth). The user's plan
+(2026-10-14): finish E3, deploy the web app to Vercel so people can use it, then Phase 3
+and the native app.
 
 ## Next, in order (see `docs/PHASE_2.md` for detail)
 
-1. **Second real drive** with D2 + D3 on the phone (ISSUES.md #16): confirm cues flip at
+1. **E3 explore feed v0**: `/explore` from `public_route_feed` (published routes only;
+   authors publish from `/me`), cards with a static map, distance / time, the blurb,
+   author handle, upvotes and "Drive this route" (opens `/drive/<id>`, which already loads
+   any public or unlisted route). Upvote needs `route_votes` writes through the API
+   (signed-in only). A link to `/explore` in the site header.
+2. **Deploy**: Vercel project for `apps/web` (transaction pooler on 6543, `NEXT_PUBLIC_*`
+   and server secrets), Supabase URL configuration for the production domain (Site URL,
+   redirect allow-list), a real SMTP provider for magic links, asymmetric JWT keys
+   (ISSUES #19), then promote `develop` → `main`. The DB-backed geocode / Directions cache
+   (ISSUES #5) matters once there is more than one instance.
+3. **Google and Apple sign-in** once the credentials exist (ISSUES #10; steps below).
+4. **Second real drive** with D2 + D3 on the phone (ISSUES.md #16): confirm cues flip at
    the right moment, leave the route on purpose and watch the off-route banner, the dashed
    line and "Guide me back". Tune `OFF_ROUTE_M` / `CUE_PASSED_M` from that.
-2. **E2 auth**: Supabase sign-in (Google, Apple, email; credentials are ISSUES.md #10),
-   JWT verification on the API routes, `routes.author_id` and `drive_sessions.user_id`
-   set on save / start, RLS on the user-owned tables, and a "my drives" list. Then
-   **E3 explore feed v0** from `public_route_feed` (saved routes are unlisted until the
-   author publishes them).
-3. Mobile parity: map + routing + clarifying loop in the Plan tab (show `score`, blurb and
-   the Community badge), then the drive screen with cues and off-route, and the Phase 3
-   recorder.
-4. Deferred from C3 (see ISSUES.md #1, #3, #13): `driving-traffic` profile for the final
+5. Mobile parity (Phase 3): sign-in on the phone sends `Authorization: Bearer <access
+   token>` to the same API (already accepted), then map + routing + clarifying loop in the
+   Plan tab, the drive screen with cues and off-route, and the recorder.
+6. Deferred from C3 (see ISSUES.md #1, #3, #13): `driving-traffic` profile for the final
    candidates so flow sees congestion; map-match stored community routes to recover
    annotations (which would also give them steps for D2).
-5. Promote `develop` → `main` once the second real drive is clean.
+
+## Enabling Google and Apple sign-in (user action, ISSUES #10)
+
+The code is done; each provider is a dashboard job. Supabase's callback URL for both is
+`https://<project-ref>.supabase.co/auth/v1/callback` (shown on each provider's page under
+Authentication → Providers in the Supabase dashboard).
+
+**Google** (about 15 minutes, free):
+1. https://console.cloud.google.com → create a project "Routes" (or reuse one).
+2. APIs & Services → OAuth consent screen → External → app name "Routes", support email,
+   developer email → save. Scopes: leave default (email, profile, openid). Add yourself as a
+   test user while the app is in "Testing"; publish the app before launch so any Google
+   account can sign in.
+3. APIs & Services → Credentials → Create credentials → OAuth client ID → Web application.
+   Authorised JavaScript origins: `http://localhost:3000` and the production URL.
+   Authorised redirect URIs: the Supabase callback URL above. Create → copy the Client ID
+   and Client secret.
+4. Supabase dashboard → Authentication → Providers → Google → enable, paste Client ID and
+   Client secret → Save.
+5. Reload `/sign-in`: "Continue with Google" appears on its own.
+
+**Apple** (needs the paid Apple Developer account; about 30 minutes):
+1. https://developer.apple.com/account → Certificates, Identifiers & Profiles →
+   Identifiers → + → App IDs → App → bundle id (decide ISSUES #11 first, e.g.
+   `com.routes.app`) → tick "Sign in with Apple" → register.
+2. Identifiers → + → Services IDs → identifier like `com.routes.web`, description
+   "Routes web" → register → open it → tick "Sign in with Apple" → Configure → primary App
+   ID = the App ID above; Domains: `<project-ref>.supabase.co`; Return URLs: the Supabase
+   callback URL → Save.
+3. Keys → + → name "Routes Sign in with Apple" → tick "Sign in with Apple" → Configure →
+   choose the App ID → Register → download the `.p8` file once (keep it safe) and note the
+   Key ID. Note the Team ID from the account's membership page.
+4. Supabase dashboard → Authentication → Providers → Apple → enable. Client IDs: the
+   Services ID (`com.routes.web`; add the App ID too for the native app later). Secret key:
+   Supabase needs a client secret JWT generated from the `.p8`, Team ID, Key ID and the
+   Services ID; the provider page links to Supabase's generator instructions (the secret
+   expires every 6 months and must be regenerated). Save.
+5. Reload `/sign-in`: "Continue with Apple" appears.
+
+**Both**: Authentication → URL Configuration → Site URL = the production URL once deployed,
+Redirect URLs = `http://localhost:3000/**` and `https://<production-domain>/**`.
 
 ## Known issues
 
@@ -146,9 +208,12 @@ Everything a session could not fix is logged with its reason in `docs/ISSUES.md`
 - In the desktop app's browser pane, a hidden pane throttles the page's timers, so the
   simulated drive crawls and screenshots go stale; `document.body.textContent` still reads
   the live state.
-- Saved routes have no owner yet: anyone with the link can drive an unlisted route (by
-  design) and nobody can edit or delete one until E2. Community routes are not re-saved;
-  their existing id is used.
+- Routes saved before E2 (and by anonymous drivers) have no author, so nobody can edit or
+  delete them; anyone with the link can drive an unlisted route (by design). Community
+  routes are not re-saved; their existing id is used.
+- Authenticated API calls verify the session with a round trip to Supabase Auth because the
+  project still signs JWTs with the symmetric secret (ISSUES #19). Magic-link emails are
+  capped at 2 per hour on Supabase's built-in SMTP.
 - The Claude Code iOS Simulator panel cannot attach because the Xcode beta bundle has no
   Simulator.app. Headless simctl screenshots work.
 - Open Claude Code sessions in `/Users/e1/Documents/Routes` as the primary folder: the desktop
@@ -157,7 +222,9 @@ Everything a session could not fix is logged with its reason in `docs/ISSUES.md`
 
 ## Open questions for the user
 
-- Google OAuth client and Apple Sign in with Apple credentials for Supabase Auth (E2).
+- Google OAuth client and Sign in with Apple credentials for Supabase Auth (steps above).
+- Supabase dashboard settings for E2: redirect allow-list, asymmetric JWT keys, SMTP
+  provider (ISSUES #19).
 - iOS bundle identifier: `com.routes.mobile` is a placeholder; decide before TestFlight.
 - Elevation source for scenery: Mapbox Terrain-RGB tiles (decode PNG server-side) or the
   Tilequery API on contours; both cost calls per route.
