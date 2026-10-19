@@ -418,7 +418,7 @@ CREATE TABLE IF NOT EXISTS drive_events (
   id            bigserial PRIMARY KEY,
   session_id    uuid NOT NULL REFERENCES drive_sessions(id) ON DELETE CASCADE,
   recorded_at   timestamptz NOT NULL,
-  kind          text NOT NULL CHECK (kind IN ('fix', 'cue', 'off_route', 'on_route', 'guide_requested', 'guide_received', 'guide_failed', 'end')),
+  kind          text NOT NULL CHECK (kind IN ('fix', 'cue', 'off_route', 'on_route', 'guide_requested', 'guide_received', 'guide_failed', 'save_failed', 'end')),
   -- Fix fields (null for other kinds). `point` is derived from lng/lat by trigger
   -- so bulk inserts stay plain parameter lists.
   lng           double precision,
@@ -558,3 +558,16 @@ SELECT r.id, r.title, r.description, r.source, r.tags,
   FROM routes r
   LEFT JOIN users u ON u.id = r.author_id
  WHERE r.visibility = 'public';
+
+-- =============================================================================
+--  Drive polish (Phase 2 D4, 2026-10-19)
+-- =============================================================================
+--  The second real drive (2026-10-19) arrived with its telemetry intact but the
+--  route save at "Start drive" failed silently, so the drive never reached
+--  "My drives". The drive screen now retries the save and reports either
+--  failure as a `save_failed` event (stage planner | drive, error code); a
+--  successful late save re-sends the session start with the route id, which
+--  `openDriveSession` fills in on conflict (apps/web/src/lib/db/drives.ts).
+ALTER TABLE drive_events DROP CONSTRAINT IF EXISTS drive_events_kind_check;
+ALTER TABLE drive_events ADD CONSTRAINT drive_events_kind_check
+  CHECK (kind IN ('fix', 'cue', 'off_route', 'on_route', 'guide_requested', 'guide_received', 'guide_failed', 'save_failed', 'end'));

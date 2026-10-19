@@ -1,6 +1,6 @@
 # Project status — session handoff
 
-Last updated: 2026-10-18 (E3). Update this file at the end of every session (see `CLAUDE.md`).
+Last updated: 2026-10-19 (D4, after the second real drive and the Vercel deployment). Update this file at the end of every session (see `CLAUDE.md`).
 
 ## Where we are
 
@@ -9,10 +9,16 @@ scorer, community lookup, curate endpoint with AI blurbs, clarifying-question lo
 complete, section D (drive screen, turn cues, off-route handling) is built, drive
 telemetry (E0) records every drive, routes are saved and shareable (E1), drivers can
 sign in and own their routes (E2), and published routes appear on `/explore` with upvotes (E3).
-All merged into `develop` via PRs #1–#23 with green CI (E2 and E3 merged on 2026-10-18). The first real drive happened on 2026-10-13
-(web app on a phone through a Cloudflare tunnel): map and position tracked in real time;
-cue advancement and the off-route note were not confirmed by eye (see ISSUES.md #16). `main` still holds only the initial scaffold; promote `develop` →
-`main` once a route has been driven for real with D1–D3.
+All merged into `develop` via PRs #1–#24 with green CI (E2 and E3 merged on 2026-10-18), and
+`develop` was promoted to `main` (PR #25, 2026-10-18) for the Vercel deployment: project
+`routes-app`, production branch `main`, root directory `apps/web`, env vars set by the user;
+the public URL is in the Vercel dashboard (the bare `routes-app.vercel.app` name belongs to
+someone else). Two real drives so far: 2026-10-13 (tunnel; map and position only) and
+2026-10-19 (Vercel, signed in, iPhone Safari): cues advanced, the off-route banner,
+"Guide me back" and arrival all worked (ISSUES.md R4). That drive also found three gaps, fixed
+as D4 on `feature/drive-polish`: the route save at "Start drive" failed silently so the drive
+never reached My drives, the driven part of the route was not distinguishable, and arrival
+had no End drive button.
 
 ### Working end to end today (web, `npm run dev`, http://localhost:3000)
 
@@ -127,22 +133,35 @@ on a physical phone. Map, routing and the recorder are not in the mobile app yet
 
 ## In progress
 
-Nothing mid-flight. `develop` is clean at the merge of PR #23 (E3 explore feed; #22 E2 auth
-went in just before it). The user's plan (2026-10-14): finish E3 (done), deploy the web app
-to Vercel so people can use it, then Phase 3 and the native app. The schema on Supabase
-matches `db/schema.sql` as of E3.
+**D4 drive polish** (`feature/drive-polish`, PR into `develop`, 2026-10-19), from the second
+real drive:
+
+- Save robustness: "Start drive" waits up to 12 s (was 8) via the shared
+  `lib/routes/saveClient.ts`; on failure the handoff carries `pending_save` (prompt, model,
+  error code) and the drive screen retries once with a 25 s budget, re-stashes the route id
+  under the URL's planner id, re-sends the telemetry start so `drive_sessions.route_id` is
+  filled (`openDriveSession` now updates a null `route_id` on conflict, same client only) and
+  shows the Share button. Either failure is logged as a `save_failed` event (stage planner or
+  drive, error code) and a dismissable notice says the drive will not appear in My drives.
+- The driven part of the route is drawn grey (`RouteMap` `progress` prop → `line-gradient`
+  on a `lineMetrics` source), amber ahead, so a road the loop covers twice reads correctly.
+- "You've arrived" has an End drive button; ending lands on `/me` when signed in with a
+  saved route, else the planner.
+
+The schema on Supabase matches `db/schema.sql` as of D4 (the `save_failed` event kind).
+The user's plan: Phase 3 and the native app next, with the deployment now live.
 
 ## Next, in order (see `docs/PHASE_2.md` for detail)
 
-1. **Deploy**: Vercel project for `apps/web` (transaction pooler on 6543, `NEXT_PUBLIC_*`
-   and server secrets), Supabase URL configuration for the production domain (Site URL,
-   redirect allow-list), a real SMTP provider for magic links, asymmetric JWT keys
-   (ISSUES #19), then promote `develop` → `main`. The DB-backed geocode / Directions cache
-   (ISSUES #5) matters once there is more than one instance.
-2. **Google and Apple sign-in** once the credentials exist (ISSUES #10; steps below).
-3. **Second real drive** with D2 + D3 on the phone (ISSUES.md #16): confirm cues flip at
-   the right moment, leave the route on purpose and watch the off-route banner, the dashed
-   line and "Guide me back". Tune `OFF_ROUTE_M` / `CUE_PASSED_M` from that.
+1. **Merge the D4 PR**, redeploy (Vercel builds `main` on the next promotion; `develop`
+   builds as a preview), and on the next drive check My drives afterwards. If the save fails
+   again the `save_failed` event in `drive_events` names the stage and error code; the
+   Vercel function log for `POST /api/routes/save` has the server side (ISSUES #21).
+2. **Deploy follow-ups**: Supabase Site URL and redirect list for the Vercel domain, a real
+   SMTP provider, asymmetric JWT keys (ISSUES #19), the Functions region in Europe, and the
+   DB-backed geocode / Directions cache (ISSUES #5) now that each function instance starts
+   cold. Switch Vercel's production branch to `main` if it was set to `develop` during setup.
+3. **Google and Apple sign-in** once the credentials exist (ISSUES #10; steps below).
 4. Mobile parity (Phase 3): sign-in on the phone sends `Authorization: Bearer <access
    token>` to the same API (already accepted), then map + routing + clarifying loop in the
    Plan tab, the drive screen with cues and off-route, and the recorder.
@@ -214,9 +233,13 @@ Everything a session could not fix is logged with its reason in `docs/ISSUES.md`
   cache before multi-instance deployment.
 - No terrain source yet, so the scenery score has no elevation term and coastal / forest /
   mountain archetypes lean on the minor-road mix.
-- The drive screen has only run on simulated GPS; heading availability, accuracy and the
-  wake lock on a real phone are unverified (ISSUES.md #16). The `?sim=1` playback is
+- Real-phone behaviour confirmed on 2026-10-19 (iPhone, Safari): 1 Hz fixes at ±5 m, cues
+  advancing, off-route after 200 m, guide leg fetched, arrival detected. Still untested:
+  the wake lock on iOS Safari, long drives, poor signal. The `?sim=1` playback is
   development-only (`NODE_ENV !== "production"`).
+- The route save on the 2026-10-19 drive failed on Vercel with no record of why (the planner
+  only logged null). D4 adds the retry and the `save_failed` event; the cause is ISSUES #21
+  until the next drive shows either a saved route or an error code.
 - Turn cues are text and icon only: no voice, and Mapbox's instruction wording is shown as
   is ("Turn left onto High Street/B2112."). Community routes have no steps until they are
   map-matched or saved with them (E1).
