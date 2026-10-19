@@ -133,8 +133,8 @@ on a physical phone. Map, routing and the recorder are not in the mobile app yet
 
 ## In progress
 
-**D4 drive polish** (`feature/drive-polish`, PR into `develop`, 2026-10-19), from the second
-real drive:
+**D4 drive polish** (PR #26 into `develop`, 2026-10-19, waiting for "merge 26"), from the
+second real drive:
 
 - Save robustness: "Start drive" waits up to 12 s (was 8) via the shared
   `lib/routes/saveClient.ts`; on failure the handoff carries `pending_save` (prompt, model,
@@ -153,7 +153,7 @@ The user's plan: Phase 3 and the native app next, with the deployment now live.
 
 ## Next, in order (see `docs/PHASE_2.md` for detail)
 
-1. **Merge the D4 PR**, redeploy (Vercel builds `main` on the next promotion; `develop`
+1. **Merge PR #26 (D4)**, redeploy (Vercel builds `main` on the next promotion; `develop`
    builds as a preview), and on the next drive check My drives afterwards. If the save fails
    again the `save_failed` event in `drive_events` names the stage and error code; the
    Vercel function log for `POST /api/routes/save` has the server side (ISSUES #21).

@@ -121,7 +121,7 @@ Phase 1 delivered the AI parsing layer, the planner UI and the data model. Phase
       failure with a dismissable notice. `RouteMap` takes `progress` and draws the driven part
       grey with a `line-gradient` (source `lineMetrics`). "You've arrived" gets an End drive
       button (→ `/me` when signed in with a saved route). Schema: `save_failed` event kind; CI
-      smoke-tests the re-open and the event. 3 handoff tests. (PR: feature/drive-polish)
+      smoke-tests the re-open and the event. 3 handoff tests. (PR #26)
 
 ## E. Persistence & social (foundations)
 
