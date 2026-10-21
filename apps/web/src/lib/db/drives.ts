@@ -15,9 +15,10 @@ import type { DriveEvent, DriveStartRequest } from "@routes/shared";
 
 import { getDb } from "./client";
 
-export type DriveDbResult = { ok: true; inserted: number } | { ok: false; code: "db_unconfigured" | "db_error" | "not_found" | "forbidden"; message: string };
+export type DriveDbFailure = { ok: false; code: "db_unconfigured" | "db_error" | "not_found" | "forbidden"; message: string };
+export type DriveDbResult = { ok: true; inserted: number } | DriveDbFailure;
 
-function failure(code: Exclude<DriveDbResult, { ok: true }>["code"], message: string): DriveDbResult {
+function failure(code: DriveDbFailure["code"], message: string): DriveDbFailure {
   return { ok: false, code, message };
 }
 
@@ -94,6 +95,23 @@ function toRow(db: Sql, sessionId: string, event: DriveEvent): EventRow {
   void _kind;
   void _t;
   return { ...base, data: db.json(rest) };
+}
+
+/**
+ * Erase every drive this browser made without signing in (ISSUES.md #18, decided
+ * 2026-10-21). Sessions with a `user_id` are left alone: those belong to the
+ * account and go through DELETE /api/me/drives. Events cascade.
+ */
+export async function deleteDeviceDrives(clientId: string): Promise<{ ok: true; deleted: number } | DriveDbFailure> {
+  const db = getDb();
+  if (!db) return failure("db_unconfigured", "DATABASE_URL is not set.");
+  try {
+    const rows = await db`DELETE FROM drive_sessions WHERE client_id = ${clientId} AND user_id IS NULL RETURNING id`;
+    return { ok: true, deleted: rows.length };
+  } catch (error) {
+    console.warn("[telemetry] could not delete device drives:", errorMessage(error));
+    return failure("db_error", errorMessage(error));
+  }
 }
 
 export async function appendDriveEvents(sessionId: string, clientId: string, events: readonly DriveEvent[]): Promise<DriveDbResult> {

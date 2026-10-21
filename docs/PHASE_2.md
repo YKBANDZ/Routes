@@ -125,8 +125,16 @@ Phase 1 delivered the AI parsing layer, the planner UI and the data model. Phase
       `POST /api/drives/[id]/events` appends batches of ≤ 500 and closes the session on an `end` event.
       Browser side: `lib/telemetry/driveLogger.ts` over the pure `batcher.ts` (flush every 15 s or 60
       events, `sendBeacon` on page hide, "abandoned" on pagehide without an explicit end). CI's schema
-      job smoke-tests the tables. Still to do before launch: consent copy beyond the one-line notice
-      under Start drive, a retention window, and a Supabase RLS policy once auth exists. (PR #19)
+      job smoke-tests the tables. (PR #19) RLS came with E2 (PR #22). Consent, retention and deletion
+      decided by the user on 2026-10-21 (ISSUES #18 → R6): the notice "Routes records your position
+      once a second during the drive to improve routing and turn cues. Drives made while signed in are
+      linked to your account and can be deleted from My drives." sits under Start drive (short line +
+      "What is recorded?" disclosure) and on `/me`; `retain_drive_telemetry()` keeps full 1 Hz detail
+      for 30 days, thins `fix` events to the first per minute, deletes the drive 6 months after
+      `started_at` (simulated drives included), nightly via pg_cron on Supabase (enabled from the
+      schema; CI only gets a NOTICE); anonymous drives are deletable by the device that made them
+      (`DELETE /api/drives?client_id=`, "Delete this device's drive history" on `/me`) and "Delete my
+      drive history" also covers the device's pre-sign-in drives. CI smoke-tests both. (PR #27)
 - [x] **E1. Save AI routes.** "Start drive" first `POST /api/routes/save`s the chosen candidate as an
       unlisted `routes` row (`source = ai_generated`, `ai_query` / `ai_model` / `ai_prompt`, plus new
       `ai_score` and `steps` jsonb columns, blurb as description, tags from the query, start / end

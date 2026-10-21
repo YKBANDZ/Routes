@@ -11,6 +11,8 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 
 import {
+  DRIVE_TELEMETRY_NOTICE,
+  DRIVE_TELEMETRY_RETENTION_NOTICE,
   formatDistance,
   formatMinutes,
   type DeleteDrivesResponse,
@@ -23,7 +25,9 @@ import {
 } from "@routes/shared";
 
 import { Avatar } from "@/components/site/SiteHeader";
+import { DeleteDeviceHistoryButton } from "@/components/telemetry/DriveTelemetryNotice";
 import { setCurrentUser, signOut, useCurrentUser } from "@/lib/auth/currentUser";
+import { peekClientId } from "@/lib/telemetry/driveLogger";
 import { cn } from "@/lib/utils/cn";
 
 type RoutesState = { kind: "loading" } | { kind: "ready"; routes: MyRouteSummary[] } | { kind: "error"; message: string };
@@ -73,8 +77,10 @@ export function MyDrives() {
   }, []);
 
   const deleteHistory = useCallback(async () => {
-    if (!window.confirm("Delete your drive history? The GPS logs of every drive you made while signed in will be erased. Saved routes stay.")) return;
-    const response = await fetch("/api/me/drives", { method: "DELETE" });
+    if (!window.confirm("Delete your drive history? The GPS logs of every drive you made while signed in, and of this device's drives before you signed in, will be erased. Saved routes stay.")) return;
+    // The browser's anonymous id goes along so the drives made here before signing in are covered too (ISSUES.md #18).
+    const clientId = peekClientId();
+    const response = await fetch(`/api/me/drives${clientId ? `?client_id=${encodeURIComponent(clientId)}` : ""}`, { method: "DELETE" });
     const payload = (await response.json()) as DeleteDrivesResponse;
     setNotice(payload.ok ? `Deleted ${payload.deleted} drive${payload.deleted === 1 ? "" : "s"} of history.` : payload.error.message);
     if (payload.ok) load();
@@ -106,17 +112,29 @@ export function MyDrives() {
 
   if (me.status === "anonymous") {
     return (
-      <div className="flex flex-col gap-4 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5">
-        <h1 className="text-2xl font-semibold tracking-tight text-zinc-50">My drives</h1>
-        <p className="text-sm text-zinc-400">
-          {me.configured ? "Sign in to find the drives you save, share them and publish the good ones." : "Sign-in isn't configured on this server yet."}
-        </p>
-        {me.configured && (
-          <Link href="/sign-in?next=%2Fme" className="flex h-11 items-center justify-center rounded-xl bg-amber-400 text-sm font-semibold text-zinc-950 hover:bg-amber-300">
-            Sign in
-          </Link>
-        )}
-      </div>
+      <>
+        <div className="flex flex-col gap-4 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5">
+          <h1 className="text-2xl font-semibold tracking-tight text-zinc-50">My drives</h1>
+          <p className="text-sm text-zinc-400">
+            {me.configured ? "Sign in to find the drives you save, share them and publish the good ones." : "Sign-in isn't configured on this server yet."}
+          </p>
+          {me.configured && (
+            <Link href="/sign-in?next=%2Fme" className="flex h-11 items-center justify-center rounded-xl bg-amber-400 text-sm font-semibold text-zinc-950 hover:bg-amber-300">
+              Sign in
+            </Link>
+          )}
+        </div>
+
+        {/* Anonymous drive history (ISSUES.md #18): the device can delete what it recorded. */}
+        <section className="flex flex-col gap-2 rounded-2xl border border-zinc-800 p-5">
+          <h2 className="text-sm font-semibold text-zinc-200">Your drive history on this device</h2>
+          <p className="text-xs leading-relaxed text-zinc-500">{DRIVE_TELEMETRY_NOTICE}</p>
+          <p className="text-xs leading-relaxed text-zinc-500">
+            {DRIVE_TELEMETRY_RETENTION_NOTICE} Drives made from this browser without signing in can be deleted here.
+          </p>
+          <DeleteDeviceHistoryButton className="mt-1" />
+        </section>
+      </>
     );
   }
 
@@ -204,9 +222,9 @@ export function MyDrives() {
       {/* Privacy ------------------------------------------------------------- */}
       <section className="flex flex-col gap-2 rounded-2xl border border-zinc-800 p-5">
         <h2 className="text-sm font-semibold text-zinc-200">Your drive history</h2>
+        <p className="text-xs leading-relaxed text-zinc-500">{DRIVE_TELEMETRY_NOTICE}</p>
         <p className="text-xs leading-relaxed text-zinc-500">
-          While you drive, Routes logs your position once a second to improve the routing and the turn cues. Drives made while signed in are linked to your
-          account; you can erase them here. Saved routes are kept.
+          {DRIVE_TELEMETRY_RETENTION_NOTICE} Deleting here also removes the drives this browser made before you signed in. Saved routes are kept.
         </p>
         <button type="button" onClick={deleteHistory} className="mt-1 flex h-9 w-fit items-center gap-1.5 rounded-full border border-rose-500/40 px-3 text-xs text-rose-200 hover:bg-rose-500/10">
           <Trash2 className="size-3.5" aria-hidden="true" />
