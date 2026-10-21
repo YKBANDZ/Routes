@@ -7,7 +7,10 @@
  * RouteCandidate from those so the drive screen (progress, cues, telemetry)
  * needs no second code path for saved routes.
  */
-import type { DriveQuery, LngLat, RouteCandidate, RouteScore, RouteStep, SaveRouteRequest, SavedRoute } from "@routes/shared";
+import type { RouteScore } from "./curation";
+import type { DriveQuery } from "./drive-query";
+import type { LngLat } from "./geo";
+import type { RouteCandidate, RouteStep, SaveRouteRequest, SavedRoute } from "./routes";
 
 /** Up to this many tags are derived from the query for the feed. */
 const MAX_TAGS = 10;

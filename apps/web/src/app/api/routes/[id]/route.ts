@@ -17,7 +17,7 @@ import { UpdateRouteRequestSchema, type DeleteRouteResponse, type GetRouteRespon
 
 import { currentUser } from "@/lib/auth/user";
 import { deleteSavedRoute, getSavedRoute, updateSavedRoute } from "@/lib/db/savedRoutes";
-import { isRouteId } from "@/lib/routes/saved";
+import { isRouteId } from "@routes/shared";
 
 import { STATUS_BY_CODE } from "../save/route";
 

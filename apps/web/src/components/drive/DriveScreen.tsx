@@ -50,7 +50,7 @@ import { RouteMap } from "@/components/map/RouteMap";
 import { useDrivePosition, type DriveFix, type SimulationOptions } from "@/hooks/useDrivePosition";
 import { buildCues, formatCueDistance, nextCue, primaryInstruction } from "@/lib/drive/cues";
 import { handoffFromSaved, parseStashedHandoff, readStashedCandidate, stashCandidate, type DriveHandoff } from "@/lib/drive/handoff";
-import { isRouteId } from "@/lib/routes/saved";
+import { isRouteId } from "@routes/shared";
 import {
   INITIAL_OFF_ROUTE,
   OFF_ROUTE_M,
@@ -61,7 +61,7 @@ import {
   type Rejoin,
 } from "@/lib/drive/offroute";
 import { buildTrack, locateOnRoute, pickHeading, type RouteProgress } from "@/lib/drive/progress";
-import { summariseCandidate } from "@/lib/telemetry/batcher";
+import { summariseCandidate } from "@routes/shared";
 import { DriveLogger, describeDevice, getClientId, newSessionId } from "@/lib/telemetry/driveLogger";
 import { cn } from "@/lib/utils/cn";
 

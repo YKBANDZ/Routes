@@ -6,7 +6,7 @@
  * when to ask and what to ask when the model lowered its confidence without
  * offering a question of its own.
  */
-import { CLARIFY_BELOW_CONFIDENCE, type Clarification, type DriveQuery } from "@routes/shared";
+import { CLARIFY_BELOW_CONFIDENCE, type Clarification, type DriveQuery } from "./drive-query";
 
 /** After this many answers the planner stops asking and routes with defaults. */
 export const MAX_CLARIFICATIONS = 2;

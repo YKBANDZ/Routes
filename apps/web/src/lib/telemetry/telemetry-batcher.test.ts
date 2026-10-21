@@ -6,7 +6,7 @@ import { describe, it } from "node:test";
 
 import { DriveEventSchema, DriveEventsRequestSchema, DriveStartRequestSchema, type DriveEvent, type RouteCandidate } from "@routes/shared";
 
-import { BATCH_MAX_EVENTS, BATCH_MAX_WAIT_MS, EventBatcher, FIX_SAMPLE_MS, shouldSampleFix, summariseCandidate } from "./batcher";
+import { BATCH_MAX_EVENTS, BATCH_MAX_WAIT_MS, EventBatcher, FIX_SAMPLE_MS, shouldSampleFix, summariseCandidate } from "@routes/shared";
 
 const t0 = 1_700_000_000_000;
 const fix = (t: number): DriveEvent => ({ kind: "fix", t, lng: -0.1, lat: 50.9, acc: 5, hdg: 90, spd: 20, along: 100, off: 2 });

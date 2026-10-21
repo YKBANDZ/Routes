@@ -1,128 +1,28 @@
 "use client";
 
 /**
- * useDrivePlanner — state machine for the AI Drive Planner.
+ * useDrivePlanner — the AI Drive Planner's hook.
  *
- * Owns: the typed prompt, the selected smart tags, the request lifecycle
- * (idle → loading → success | error) and cancellation of in-flight requests.
- * The component stays presentational; all transitions live here so they can be
- * unit-tested without rendering.
+ * The state machine itself (prompt, tags, clarifying exchanges, request
+ * lifecycle) is the shared `plannerReducer` in @routes/shared, used by the
+ * mobile app too; this hook adds the fetch, cancellation and React wiring.
  */
 import { useCallback, useEffect, useReducer, useRef } from "react";
 
 import {
   DEFAULT_REGION,
   DEFAULT_UNITS,
-  SINGLE_SELECT_GROUPS,
-  getSmartTag,
+  INITIAL_PLANNER_STATE,
+  canSubmitPlanner,
+  plannerReducer,
   type Clarification,
-  type DriveQuery,
-  type ParseDriveErrorCode,
   type ParseDriveResponse,
+  type PlannerError,
+  type PlannerState,
+  type PlannerStatus,
 } from "@routes/shared";
 
-/* -------------------------------------------------------------------------- */
-/*  State                                                                      */
-/* -------------------------------------------------------------------------- */
-
-export type PlannerStatus = "idle" | "loading" | "success" | "error";
-
-export interface PlannerError {
-  code: ParseDriveErrorCode | "network";
-  message: string;
-}
-
-export interface PlannerState {
-  status: PlannerStatus;
-  prompt: string;
-  selectedTagIds: string[];
-  /** Clarifying questions answered so far (C4); re-sent with every parse. */
-  clarifications: Clarification[];
-  /** Present after a successful parse. Kept while a new request is loading so the UI can show stale-while-revalidate. */
-  result: { query: DriveQuery; model: string; mock: boolean; latencyMs: number } | null;
-  error: PlannerError | null;
-  /** Monotonic counter so late responses from cancelled requests are ignored. */
-  requestId: number;
-}
-
-type PlannerAction =
-  | { type: "set_prompt"; prompt: string }
-  | { type: "toggle_tag"; tagId: string }
-  | { type: "clear_tags" }
-  | { type: "answer"; clarification: Clarification }
-  | { type: "submit"; requestId: number }
-  | { type: "succeed"; requestId: number; result: NonNullable<PlannerState["result"]> }
-  | { type: "fail"; requestId: number; error: PlannerError }
-  | { type: "cancel" }
-  | { type: "reset" };
-
-const initialState: PlannerState = {
-  status: "idle",
-  prompt: "",
-  selectedTagIds: [],
-  clarifications: [],
-  result: null,
-  error: null,
-  requestId: 0,
-};
-
-function reducer(state: PlannerState, action: PlannerAction): PlannerState {
-  switch (action.type) {
-    case "set_prompt":
-      // Editing the request makes earlier answers stale.
-      return { ...state, prompt: action.prompt, clarifications: action.prompt === state.prompt ? state.clarifications : [] };
-
-    case "answer":
-      return { ...state, clarifications: [...state.clarifications, action.clarification] };
-
-    case "toggle_tag": {
-      const tag = getSmartTag(action.tagId);
-      if (!tag) return state;
-      const isSelected = state.selectedTagIds.includes(tag.id);
-      if (isSelected) {
-        return { ...state, selectedTagIds: state.selectedTagIds.filter((id) => id !== tag.id) };
-      }
-      // Single-select groups (e.g. duration) replace any sibling already chosen.
-      const withoutSiblings = SINGLE_SELECT_GROUPS.has(tag.group)
-        ? state.selectedTagIds.filter((id) => getSmartTag(id)?.group !== tag.group)
-        : state.selectedTagIds;
-      return { ...state, selectedTagIds: [...withoutSiblings, tag.id] };
-    }
-
-    case "clear_tags":
-      return { ...state, selectedTagIds: [] };
-
-    case "submit":
-      return { ...state, status: "loading", error: null, requestId: action.requestId };
-
-    case "succeed":
-      if (action.requestId !== state.requestId) return state; // stale response
-      return { ...state, status: "success", result: action.result, error: null };
-
-    case "fail":
-      if (action.requestId !== state.requestId) return state; // stale response
-      return { ...state, status: "error", error: action.error };
-
-    case "cancel":
-      // Bumping requestId guarantees the aborted request's late result is dropped.
-      return {
-        ...state,
-        status: state.result ? "success" : "idle",
-        error: null,
-        requestId: state.requestId + 1,
-      };
-
-    case "reset":
-      return { ...initialState, requestId: state.requestId + 1 };
-
-    default:
-      return state;
-  }
-}
-
-/* -------------------------------------------------------------------------- */
-/*  Hook                                                                       */
-/* -------------------------------------------------------------------------- */
+export type { PlannerError, PlannerState, PlannerStatus };
 
 export interface UseDrivePlanner {
   state: PlannerState;
@@ -140,7 +40,7 @@ export interface UseDrivePlanner {
 }
 
 export function useDrivePlanner(): UseDrivePlanner {
-  const [state, dispatch] = useReducer(reducer, initialState);
+  const [state, dispatch] = useReducer(plannerReducer, INITIAL_PLANNER_STATE);
   const abortRef = useRef<AbortController | null>(null);
 
   // Abort any in-flight request if the component unmounts.
@@ -154,7 +54,7 @@ export function useDrivePlanner(): UseDrivePlanner {
     dispatch({ type: "reset" });
   }, []);
 
-  const canSubmit = state.status !== "loading" && (state.prompt.trim().length > 0 || state.selectedTagIds.length > 0);
+  const canSubmit = canSubmitPlanner(state);
 
   const cancel = useCallback(() => {
     abortRef.current?.abort();

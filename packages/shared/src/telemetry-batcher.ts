@@ -3,7 +3,8 @@
  * transport so they can be unit-tested: when to sample a fix, when a buffer
  * is full enough to send, and how to summarise candidates for the session.
  */
-import type { DriveCandidateSummary, DriveEvent, RouteCandidate } from "@routes/shared";
+import type { RouteCandidate } from "./routes";
+import type { DriveCandidateSummary, DriveEvent } from "./telemetry";
 
 /** Record at most one fix per second; real `watchPosition` can fire faster. */
 export const FIX_SAMPLE_MS = 1000;

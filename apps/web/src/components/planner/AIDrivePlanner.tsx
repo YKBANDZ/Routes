@@ -22,8 +22,8 @@ import { useDrivePlanner } from "@/hooks/useDrivePlanner";
 import { useRoutePlanner } from "@/hooks/useRoutePlanner";
 import { useCurrentUser } from "@/lib/auth/currentUser";
 import { stashCandidate } from "@/lib/drive/handoff";
-import { saveRequestFor } from "@/lib/routes/saved";
-import { summariseCandidate } from "@/lib/telemetry/batcher";
+import { saveRequestFor } from "@routes/shared";
+import { summariseCandidate } from "@routes/shared";
 import { newSessionId } from "@/lib/telemetry/driveLogger";
 import { cn } from "@/lib/utils/cn";
 

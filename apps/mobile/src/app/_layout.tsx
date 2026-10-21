@@ -42,6 +42,7 @@ export default function RootLayout() {
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="sign-in" options={{ presentation: "modal" }} />
         <Stack.Screen name="auth/callback" />
+        <Stack.Screen name="drive/[routeId]" options={{ presentation: "fullScreenModal", animation: "fade" }} />
       </Stack>
     </SafeAreaProvider>
   );
