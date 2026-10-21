@@ -134,7 +134,7 @@ Phase 1 delivered the AI parsing layer, the planner UI and the data model. Phase
       `started_at` (simulated drives included), nightly via pg_cron on Supabase (enabled from the
       schema; CI only gets a NOTICE); anonymous drives are deletable by the device that made them
       (`DELETE /api/drives?client_id=`, "Delete this device's drive history" on `/me`) and "Delete my
-      drive history" also covers the device's pre-sign-in drives. CI smoke-tests both. (PR #27)
+      drive history" also covers the device's pre-sign-in drives. CI smoke-tests both. (PR #28)
 - [x] **E1. Save AI routes.** "Start drive" first `POST /api/routes/save`s the chosen candidate as an
       unlisted `routes` row (`source = ai_generated`, `ai_query` / `ai_model` / `ai_prompt`, plus new
       `ai_score` and `steps` jsonb columns, blurb as description, tags from the query, start / end

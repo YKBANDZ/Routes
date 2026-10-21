@@ -1,6 +1,6 @@
 # Project status — session handoff
 
-Last updated: 2026-10-21 (telemetry consent, retention and anonymous deletion, PR #27). Update this file at the end of every session (see `CLAUDE.md`).
+Last updated: 2026-10-21 (telemetry consent, retention and anonymous deletion, PR #28). Update this file at the end of every session (see `CLAUDE.md`).
 
 ## Where we are
 
@@ -62,7 +62,7 @@ cue advancement and the off-route note were not confirmed by eye (see ISSUES.md 
    `POST /api/drives/[id]/events`. Simulated drives are flagged, so filter
    `simulated = false` for real data. Read it with SQL on Supabase, e.g.
    `SELECT outcome, count(*) FROM drive_sessions WHERE NOT simulated GROUP BY 1`.
-   Consent, retention and deletion (decided 2026-10-21, ISSUES R6, PR #27): the notice
+   Consent, retention and deletion (decided 2026-10-21, ISSUES R6, PR #28): the notice
    "Routes records your position once a second during the drive to improve routing and turn
    cues. Drives made while signed in are linked to your account and can be deleted from My
    drives." is a short line under Start drive with a "What is recorded?" disclosure (full
@@ -142,7 +142,7 @@ on a physical phone. Map, routing and the recorder are not in the mobile app yet
 
 ## In progress
 
-PR #27 (`feature/telemetry-retention`, into `develop`): telemetry consent wording, the
+PR #28 (`feature/telemetry-retention`, into `develop`): telemetry consent wording, the
 retention function on pg_cron and anonymous deletion (ISSUES #18 → R6). Built on `develop` at
 PR #24; PR #26 (`feature/drive-polish`, D4) was still open when it was written, so whichever
 merges second needs a small docs merge (STATUS, PHASE_2, ISSUES and the CI telemetry step all
