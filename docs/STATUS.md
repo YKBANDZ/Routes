@@ -1,6 +1,6 @@
 # Project status — session handoff
 
-Last updated: 2026-10-21 (Phase 3 M1, mobile sign-in). Update this file at the end of every session (see `CLAUDE.md`).
+Last updated: 2026-10-21 (Phase 3 M1–M3: mobile sign-in, Plan tab, drive screen). Update this file at the end of every session (see `CLAUDE.md`).
 
 ## Where we are
 
@@ -118,9 +118,16 @@ phone (`lib/supabase.ts`: supabase-js + AsyncStorage, PKCE; `lib/auth/session.ts
 status rows. M2 (`feature/mobile-plan`, stacked on M1): the Plan tab is at parity with the
 web planner: the shared `plannerReducer`, the clarifying loop, "Build my route" with the
 device location or a named start, the candidate picker (score, fit, blurb, Community
-badge) and "Start drive" saving the route and opening `/drive/[routeId]` (a placeholder
-until M3). `clarify`, `saved-routes`, `telemetry-batcher` and `DriveHandoff` now live in
-`@routes/shared`. Env values live in `apps/mobile/.env.local` (`EXPO_PUBLIC_SUPABASE_URL`,
+badge) and "Start drive" saving the route and opening `/drive/[routeId]`. M3
+(`feature/mobile-drive`, stacked on M2): the drive screen on `@rnmapbox/maps` (Mapbox SDK
+v11, no download token needed) with the heading-up camera, arrow, cues, off-route banner and
+"Guide me back", the driven part dimmed, arrival with End drive, Share, keep-awake and
+telemetry; the pure drive logic (`drive-progress`, `drive-cues`, `drive-offroute`) plus
+`clarify`, `saved-routes`, `telemetry-batcher` and `DriveHandoff` now live in
+`@routes/shared` and the web app imports them from there. Still to do on mobile: M4
+recorder, M5 Explore + My drives; the web's sessionStorage handoff keeps its own
+`DriveHandoff` type until D4 (PR #26) lands, then it should import the shared one. Env
+values live in `apps/mobile/.env.local` (`EXPO_PUBLIC_SUPABASE_URL`,
 `EXPO_PUBLIC_SUPABASE_ANON_KEY`, `EXPO_PUBLIC_MAPBOX_TOKEN`, mirrored from the web's
 `.env.local`; see `.env.example`). Dev builds run on the iPhone 17 Pro simulator (headless,
 Xcode 27 beta); not yet installed on a physical phone. Map, routing, drive screen and the
@@ -142,7 +149,12 @@ relaunch: `_layout.tsx` opens that screen on launch in development bundles. The 
 takes `/(tabs)?dev_prompt=<url-encoded prompt>&dev_build=1&dev_start=1` to type, parse,
 build and start a drive on launch (a named start such as "from Ditchling" avoids the
 location prompt; every launch saves a route, so clear the variable afterwards). When
-candidates arrive the Plan screen scrolls to them. Screenshot with
+candidates arrive the Plan screen scrolls to them. The drive screen takes
+`/drive/<routes.id>?sim=1&speed=25` (`&from=<m>`, `&detour=<start>,<length>,<offset>` as on
+the web) and loads the saved route from the API, so the M3 screenshots came from
+`EXPO_PUBLIC_DEV_START=/drive/<id>?sim=1&speed=25` with a route id read from Supabase.
+Adding a native dependency (`@rnmapbox/maps` did) means `expo prebuild` + `pod install` +
+`expo run:ios` again (about 10 minutes with the Mapbox SDK). Screenshot with
 `xcrun simctl io booted screenshot <file>`. The bearer transport was proven with a scratch
 script: admin `generateLink` → `verifyOtp` → `GET /api/me` with the token returns the user.
 

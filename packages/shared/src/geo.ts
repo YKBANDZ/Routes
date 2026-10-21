@@ -75,3 +75,20 @@ export function lineLengthM(coords: readonly LngLat[]): number {
   for (let i = 1; i < coords.length; i += 1) total += haversineM(coords[i - 1], coords[i]);
   return total;
 }
+
+/** Initial bearing from a to b, degrees clockwise from north (0..360). */
+export function bearingDeg(a: LngLat, b: LngLat): number {
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const lat1 = toRad(a[1]);
+  const lat2 = toRad(b[1]);
+  const dLng = toRad(b[0] - a[0]);
+  const y = Math.sin(dLng) * Math.cos(lat2);
+  const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLng);
+  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+}
+
+/** Smallest absolute difference between two bearings, 0..180. */
+export function bearingDelta(a: number, b: number): number {
+  const d = Math.abs(a - b) % 360;
+  return d > 180 ? 360 - d : d;
+}

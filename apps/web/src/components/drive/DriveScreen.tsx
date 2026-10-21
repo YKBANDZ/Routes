@@ -7,7 +7,7 @@
  * that follows the driver, and a bottom panel with what is left: distance,
  * time and arrival. The candidate arrives from the planner through
  * sessionStorage (lib/drive/handoff.ts); every fix is snapped to the route
- * by lib/drive/progress.ts, which D2 (turn cues) and D3 (off-route) build on.
+ * by the shared drive-progress module, which D2 (turn cues) and D3 (off-route) build on.
  *
  * Dev aid: `?sim=1` (optionally `&speed=<m/s>&from=<metres along>`) plays a
  * fake GPS along the route so the screen can be exercised without a car.
@@ -48,7 +48,7 @@ import {
 
 import { RouteMap } from "@/components/map/RouteMap";
 import { useDrivePosition, type DriveFix, type SimulationOptions } from "@/hooks/useDrivePosition";
-import { buildCues, formatCueDistance, nextCue, primaryInstruction } from "@/lib/drive/cues";
+import { buildCues, formatCueDistance, nextCue, primaryInstruction } from "@routes/shared";
 import { handoffFromSaved, parseStashedHandoff, readStashedCandidate, stashCandidate, type DriveHandoff } from "@/lib/drive/handoff";
 import { isRouteId } from "@routes/shared";
 import {
@@ -59,8 +59,8 @@ import {
   rejoinFor,
   type OffRouteState,
   type Rejoin,
-} from "@/lib/drive/offroute";
-import { buildTrack, locateOnRoute, pickHeading, type RouteProgress } from "@/lib/drive/progress";
+} from "@routes/shared";
+import { buildTrack, locateOnRoute, pickHeading, type RouteProgress } from "@routes/shared";
 import { summariseCandidate } from "@routes/shared";
 import { DriveLogger, describeDevice, getClientId, newSessionId } from "@/lib/telemetry/driveLogger";
 import { cn } from "@/lib/utils/cn";

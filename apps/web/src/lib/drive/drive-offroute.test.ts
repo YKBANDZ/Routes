@@ -22,8 +22,8 @@ import {
   advanceOffRoute,
   canOfferGuide,
   rejoinFor,
-} from "./offroute";
-import { buildTrack, locateOnRoute, pointAlong } from "./progress";
+} from "@routes/shared";
+import { buildTrack, locateOnRoute, pointAlong } from "@routes/shared";
 
 const FIXTURES = join(__dirname, "..", "curation", "__fixtures__");
 

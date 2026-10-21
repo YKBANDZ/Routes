@@ -6,9 +6,9 @@
  * and only on request fetches a short guide leg back. This module is the
  * pure part: a small state machine with hysteresis and the rejoin target.
  */
-import { haversineM, type LngLat } from "@routes/shared";
+import { haversineM, type LngLat } from "./geo";
 
-import { locateAhead, type RouteProgress, type RouteTrack } from "./progress";
+import { locateAhead, type RouteProgress, type RouteTrack } from "./drive-progress";
 
 /** Further than this from the line starts the off-route clock. */
 export const OFF_ROUTE_M = 60;
