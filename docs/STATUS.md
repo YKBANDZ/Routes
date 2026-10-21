@@ -127,7 +127,7 @@ on a physical phone. Map, routing and the recorder are not in the mobile app yet
 |---|---|
 | Anthropic | Key set, credits added, live parse verified. |
 | Mapbox | Public token set and validated (geocoding, directions with annotations, map tiles). |
-| Supabase | Project in eu-west-1 (Ireland). PostGIS 3.3.7, full schema applied (10 tables, RLS on since E2). `DATABASE_URL` is the IPv4 **session pooler** (port 5432) since 2026-10-12; health green, `npm run db:seed` run, community lookup verified live (Ditchling loop returned). Use the **transaction pooler** (port 6543) in Vercel's env when deploying. Publishable key and secret key set; `NEXT_PUBLIC_SUPABASE_URL` corrected to the project URL on 2026-10-14 (it held the `/rest/v1/` service URL). Auth: **email magic link works** (built-in SMTP, 2 emails/hour); **Google and Apple not configured** (ISSUES #10, steps below); JWT signing is the legacy symmetric secret and the redirect allow-list is untouched (ISSUES #19). |
+| Supabase | Project in eu-west-1 (Ireland). PostGIS 3.3.7, full schema applied (10 tables, RLS on since E2). `DATABASE_URL` is the IPv4 **session pooler** (port 5432) since 2026-10-12; health green, `npm run db:seed` run, community lookup verified live (Ditchling loop returned). Use the **transaction pooler** (port 6543) in Vercel's env when deploying. Publishable key and secret key set; `NEXT_PUBLIC_SUPABASE_URL` corrected to the project URL on 2026-10-14 (it held the `/rest/v1/` service URL). Auth: **email magic link, Google and Apple all enabled** (Google/Apple configured by the user, confirmed 2026-10-21; magic links still on the built-in SMTP, 2 emails/hour); JWT signing is the legacy symmetric secret (ISSUES #19). |
 | Vercel | Not set up yet. |
 | Apple Developer / Google Play | Not set up yet. |
 
@@ -161,21 +161,21 @@ The user's plan: Phase 3 and the native app next, with the deployment now live.
    SMTP provider, asymmetric JWT keys (ISSUES #19), the Functions region in Europe, and the
    DB-backed geocode / Directions cache (ISSUES #5) now that each function instance starts
    cold. Switch Vercel's production branch to `main` if it was set to `develop` during setup.
-3. **Google and Apple sign-in** once the credentials exist (ISSUES #10; steps below).
-4. Mobile parity (Phase 3): sign-in on the phone sends `Authorization: Bearer <access
+3. Mobile parity (Phase 3): sign-in on the phone sends `Authorization: Bearer <access
    token>` to the same API (already accepted), then map + routing + clarifying loop in the
    Plan tab, the drive screen with cues and off-route, and the recorder.
-5. Feed v1 when there are real routes to show: pagination, "near me" ordering (the view
+4. Feed v1 when there are real routes to show: pagination, "near me" ordering (the view
    already carries `start_point_geojson`), server rendering of `/explore` for sharing, seed
    `route_votes` instead of fake counts (ISSUES #20), downvotes if wanted (the API already
    accepts `-1`).
-6. Deferred from C3 (see ISSUES.md #1, #3, #13): `driving-traffic` profile for the final
+5. Deferred from C3 (see ISSUES.md #1, #3, #13): `driving-traffic` profile for the final
    candidates so flow sees congestion; map-match stored community routes to recover
    annotations (which would also give them steps for D2).
 
-## Enabling Google and Apple sign-in (user action, ISSUES #10)
+## Enabling Google and Apple sign-in (done 2026-10-21; kept for a second environment)
 
-The code is done; each provider is a dashboard job. Supabase's callback URL for both is
+Both providers are enabled on the project (ISSUES R5). The steps below are what it took, for
+a staging project or a re-key. The code is done; each provider is a dashboard job. Supabase's callback URL for both is
 `https://<project-ref>.supabase.co/auth/v1/callback` (shown on each provider's page under
 Authentication → Providers in the Supabase dashboard).
 
@@ -266,7 +266,6 @@ Everything a session could not fix is logged with its reason in `docs/ISSUES.md`
 
 ## Open questions for the user
 
-- Google OAuth client and Sign in with Apple credentials for Supabase Auth (steps above).
 - Supabase dashboard settings for E2: redirect allow-list, asymmetric JWT keys, SMTP
   provider (ISSUES #19).
 - iOS bundle identifier: `com.routes.mobile` is a placeholder; decide before TestFlight.
