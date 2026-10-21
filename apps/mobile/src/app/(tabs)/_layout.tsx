@@ -1,6 +1,6 @@
 /**
- * Bottom tabs: Plan (AI curator), Record (Phase 3), Explore (Phase 2 E3),
- * Status (API health; becomes Profile once sign-in lands).
+ * Bottom tabs: Plan (AI curator), Record (Phase 3 recorder), Explore (the
+ * community feed), Account (sign-in, units, API status).
  */
 import { Ionicons } from "@expo/vector-icons";
 import { Tabs } from "expo-router";
@@ -53,10 +53,10 @@ export default function TabsLayout() {
         }}
       />
       <Tabs.Screen
-        name="status"
+        name="account"
         options={{
-          title: "Status",
-          tabBarIcon: ({ color, size }) => <TabIcon name="pulse-outline" color={color} size={size} />,
+          title: "Account",
+          tabBarIcon: ({ color, size }) => <TabIcon name="person-circle-outline" color={color} size={size} />,
         }}
       />
     </Tabs>
