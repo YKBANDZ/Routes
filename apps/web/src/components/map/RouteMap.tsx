@@ -25,12 +25,21 @@ const ROUTE_CASING_LAYER = "route-casing";
 const ROUTE_LINE_LAYER = "route-line";
 const GUIDE_SOURCE = "guide";
 const GUIDE_LINE_LAYER = "guide-line";
+const ROUTE_COLOR = "#fbbf24";
+/** The part of the route already driven: still visibly the route, clearly behind the driver. */
+const DRIVEN_COLOR = "#6b7280";
 
 export interface RouteMapProps {
   /** Route to draw, or null for an empty map. */
   route?: RouteFeature | null;
   /** A secondary dashed line (D3: the way back onto the route), or null for none. Never fits the view. */
   guide?: LineStringGeometry | null;
+  /**
+   * Share of the route already driven, 0..1 (D4): that part of the line is
+   * drawn dimmed so a road the drive covers twice reads correctly. Leave
+   * undefined for previews.
+   */
+  progress?: number;
   /** Show the "locate me" control and centre on the driver when no route is given. */
   locate?: boolean;
   /**
@@ -50,7 +59,7 @@ type MapState = "loading" | "ready" | "missing-token" | "error";
 /** Inlined at build time by Next; undefined means the map cannot load. */
 const MAPBOX_TOKEN = process.env.NEXT_PUBLIC_MAPBOX_TOKEN;
 
-export function RouteMap({ route = null, guide = null, locate = true, variant = "card", className, onReady }: RouteMapProps) {
+export function RouteMap({ route = null, guide = null, progress, locate = true, variant = "card", className, onReady }: RouteMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapboxMap | null>(null);
   const [state, setState] = useState<MapState>(() => (MAPBOX_TOKEN ? "loading" : "missing-token"));
@@ -101,7 +110,8 @@ export function RouteMap({ route = null, guide = null, locate = true, variant = 
 
       map.on("load", () => {
         if (cancelled || !map) return;
-        map.addSource(ROUTE_SOURCE, { type: "geojson", data: emptyCollection() });
+        // lineMetrics gives the line layer a `line-progress` (distance along the line) for the driven-part gradient.
+        map.addSource(ROUTE_SOURCE, { type: "geojson", data: emptyCollection(), lineMetrics: true });
         map.addLayer({
           id: ROUTE_CASING_LAYER,
           type: "line",
@@ -114,7 +124,7 @@ export function RouteMap({ route = null, guide = null, locate = true, variant = 
           type: "line",
           source: ROUTE_SOURCE,
           layout: { "line-cap": "round", "line-join": "round" },
-          paint: { "line-color": "#fbbf24", "line-width": 5 },
+          paint: { "line-color": ROUTE_COLOR, "line-width": 5 },
         });
         map.addSource(GUIDE_SOURCE, { type: "geojson", data: emptyCollection() });
         map.addLayer({
@@ -168,6 +178,15 @@ export function RouteMap({ route = null, guide = null, locate = true, variant = 
       );
     }
   }, [route, state]);
+
+  // Dim the driven part of the line (D4). `line-progress` runs 0..1 by distance, as `progress` does.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || state !== "ready" || progress === undefined || !map.getLayer(ROUTE_LINE_LAYER)) return;
+    // A step at exactly 0 would be rejected (stops must be ascending from the first output), so start a hair above it.
+    const stop = Math.min(1, Math.max(1e-4, progress));
+    map.setPaintProperty(ROUTE_LINE_LAYER, "line-gradient", ["step", ["line-progress"], DRIVEN_COLOR, stop, ROUTE_COLOR]);
+  }, [progress, state]);
 
   // The guide line is drawn where it is; the camera is the caller's business.
   useEffect(() => {

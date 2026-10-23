@@ -25,12 +25,17 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message || error.name : String(error);
 }
 
-/** Open a session; `userId` is the signed-in driver (E2) or null for anonymous drives. */
+/**
+ * Open a session; `userId` is the signed-in driver (E2) or null for anonymous
+ * drives. Re-opening an existing session only fills in a missing `route_id`
+ * (D4: a save that completed after the drive started), and only from the same
+ * client; nothing else about the session changes.
+ */
 export async function openDriveSession(req: DriveStartRequest, userId: string | null = null): Promise<DriveDbResult> {
   const db = getDb();
   if (!db) return failure("db_unconfigured", "DATABASE_URL is not set.");
   try {
-    const rows = await db`
+    const rows = await db<{ inserted: boolean }[]>`
       INSERT INTO drive_sessions (id, client_id, user_id, route_id, candidate_id, source, distance_m, duration_s,
                                   drive_query, offered, chosen_index, units, simulated, device, started_at)
       VALUES (${req.id}, ${req.client_id}, ${userId},
@@ -38,10 +43,12 @@ export async function openDriveSession(req: DriveStartRequest, userId: string | 
               ${req.candidate.id}, ${req.candidate.source}, ${req.candidate.distance_m}, ${req.candidate.duration_s},
               ${req.query ? db.json(req.query) : null}, ${db.json(req.offered)}, ${req.chosen_index},
               ${req.units}, ${req.simulated}, ${db.json(req.device)}, ${new Date(req.started_at)})
-      ON CONFLICT (id) DO NOTHING
-      RETURNING id
+      ON CONFLICT (id) DO UPDATE
+        SET route_id = COALESCE(drive_sessions.route_id, EXCLUDED.route_id)
+        WHERE drive_sessions.client_id = EXCLUDED.client_id
+      RETURNING (xmax = 0) AS inserted
     `;
-    return { ok: true, inserted: rows.length };
+    return { ok: true, inserted: rows[0]?.inserted ? 1 : 0 };
   } catch (error) {
     console.warn("[telemetry] could not open drive session:", errorMessage(error));
     return failure("db_error", errorMessage(error));
