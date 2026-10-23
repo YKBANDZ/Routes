@@ -102,6 +102,18 @@ export class DriveLogger {
     this.flush(true);
   }
 
+  /**
+   * A save that completed after the drive started (D4): re-send the start
+   * with the route id. The server fills a session's missing `route_id` and
+   * leaves everything else alone, so this is safe at any point in the drive.
+   */
+  attachRoute(routeId: string): void {
+    if (this.start.route_id === routeId) return;
+    this.start.route_id = routeId;
+    this.opened = false;
+    void this.open();
+  }
+
   /** Queue a fix, at most one per second. */
   fix(event: Extract<DriveEvent, { kind: "fix" }>): void {
     if (this.ended || !shouldSampleFix(this.lastFixT, event.t)) return;

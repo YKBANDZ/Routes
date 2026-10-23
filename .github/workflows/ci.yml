@@ -104,11 +104,21 @@ jobs:
             ('7c9e6679-7425-40de-944b-e07fc1f90ae7', now(), 'end', NULL, NULL, NULL, NULL, NULL, NULL, NULL, '{"outcome":"ended","completed_fraction":0.4}');
           UPDATE drive_sessions SET ended_at = now(), outcome = 'ended', completed_fraction = 0.4
            WHERE id = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
+          -- D4: a save that completes after the drive started re-sends the start with the route id; only a null route_id is filled.
+          INSERT INTO drive_sessions (id, client_id, candidate_id, source, distance_m, duration_s, offered, started_at, route_id)
+          SELECT '7c9e6679-7425-40de-944b-e07fc1f90ae7', '7c9e6679-7425-40de-944b-e07fc1f90ae8', 'loop-45', 'generated', 30000, 3600, '[]', now(), id
+            FROM routes WHERE source = 'ai_generated' LIMIT 1
+          ON CONFLICT (id) DO UPDATE SET route_id = COALESCE(drive_sessions.route_id, EXCLUDED.route_id)
+          WHERE drive_sessions.client_id = EXCLUDED.client_id;
+          INSERT INTO drive_events (session_id, recorded_at, kind, data) VALUES
+            ('7c9e6679-7425-40de-944b-e07fc1f90ae7', now(), 'save_failed', '{"stage":"planner","code":"timeout"}');
           SELECT kind, ST_AsText(point) AS point FROM drive_events ORDER BY id;
           DO $$
           BEGIN
             IF (SELECT count(*) FROM drive_sessions) <> 1 THEN RAISE EXCEPTION 'expected one drive session'; END IF;
             IF (SELECT point IS NULL FROM drive_events WHERE kind = 'fix') THEN RAISE EXCEPTION 'fix point should be derived from lng/lat'; END IF;
+            IF (SELECT route_id IS NULL FROM drive_sessions) THEN RAISE EXCEPTION 're-opening the session should attach the late-saved route'; END IF;
+            IF (SELECT outcome FROM drive_sessions) <> 'ended' THEN RAISE EXCEPTION 're-opening must not touch the rest of the session'; END IF;
           END $$;
           SQL
       - name: Accounts and row-level security (E2)
@@ -143,7 +153,7 @@ jobs:
             IF current_user_id() IS DISTINCT FROM '9a1b2c3d-0000-4000-8000-000000000001'::uuid THEN RAISE EXCEPTION 'current_user_id() should read the JWT sub'; END IF;
             IF (SELECT count(*) FROM users) <> 1 THEN RAISE EXCEPTION 'a user should read their own profile only'; END IF;
             IF (SELECT count(*) FROM drive_sessions) <> 1 THEN RAISE EXCEPTION 'a user should read their own drive sessions'; END IF;
-            IF (SELECT count(*) FROM drive_events) <> 3 THEN RAISE EXCEPTION 'a user should read their own drive events'; END IF;
+            IF (SELECT count(*) FROM drive_events) <> 4 THEN RAISE EXCEPTION 'a user should read their own drive events'; END IF;
             IF (SELECT count(*) FROM routes WHERE visibility = 'unlisted') <> 1 THEN RAISE EXCEPTION 'an author should read their unlisted route'; END IF;
           END $$;
           RESET ROLE;
