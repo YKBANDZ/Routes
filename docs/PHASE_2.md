@@ -113,6 +113,16 @@ Phase 1 delivered the AI parsing layer, the planner UI and the data model. Phase
       guide. Everything clears when the driver is back on the line. The handoff now carries `avoid`.
       Simulator: `&detour=<start m>,<length m>,<offset m>` (negative = west). (PR #18)
 
+- [x] **D4. Drive polish from the second real drive (2026-10-19).** The save at "Start drive" is
+      shared (`lib/routes/saveClient.ts`, 12 s), and when it fails the handoff carries
+      `pending_save`; the drive screen retries once (25 s), stashes the route id under the URL's
+      planner id, re-sends the telemetry start (`openDriveSession` fills a null `route_id` on
+      conflict, same client only), shows Share, and logs `save_failed` (stage, code) on either
+      failure with a dismissable notice. `RouteMap` takes `progress` and draws the driven part
+      grey with a `line-gradient` (source `lineMetrics`). "You've arrived" gets an End drive
+      button (→ `/me` when signed in with a saved route). Schema: `save_failed` event kind; CI
+      smoke-tests the re-open and the event. 3 handoff tests. (PR #26)
+
 ## E. Persistence & social (foundations)
 
 - [x] **E0. Drive telemetry.** (Added 2026-10-13 at the user's request: nothing was collected before.)

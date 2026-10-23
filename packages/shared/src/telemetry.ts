@@ -80,6 +80,8 @@ export const DriveEventSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("guide_requested"), t, straight_m: z.number() }),
   z.object({ kind: z.literal("guide_received"), t, distance_m: z.number(), duration_s: z.number() }),
   z.object({ kind: z.literal("guide_failed"), t, code: z.string().max(40) }),
+  /** "Start drive" could not save the route (D4): in the planner, or on the drive screen's retry. */
+  z.object({ kind: z.literal("save_failed"), t, stage: z.enum(["planner", "drive"]), code: z.string().max(80) }),
   z.object({ kind: z.literal("end"), t, outcome: z.enum(DRIVE_OUTCOMES), completed_fraction: z.number().min(0).max(1).nullable() }),
 ]);
 export type DriveEvent = z.infer<typeof DriveEventSchema>;
