@@ -113,6 +113,16 @@ Phase 1 delivered the AI parsing layer, the planner UI and the data model. Phase
       guide. Everything clears when the driver is back on the line. The handoff now carries `avoid`.
       Simulator: `&detour=<start m>,<length m>,<offset m>` (negative = west). (PR #18)
 
+- [x] **D4. Drive polish from the second real drive (2026-10-19).** The save at "Start drive" is
+      shared (`lib/routes/saveClient.ts`, 12 s), and when it fails the handoff carries
+      `pending_save`; the drive screen retries once (25 s), stashes the route id under the URL's
+      planner id, re-sends the telemetry start (`openDriveSession` fills a null `route_id` on
+      conflict, same client only), shows Share, and logs `save_failed` (stage, code) on either
+      failure with a dismissable notice. `RouteMap` takes `progress` and draws the driven part
+      grey with a `line-gradient` (source `lineMetrics`). "You've arrived" gets an End drive
+      button (→ `/me` when signed in with a saved route). Schema: `save_failed` event kind; CI
+      smoke-tests the re-open and the event. 3 handoff tests. (PR #26)
+
 ## E. Persistence & social (foundations)
 
 - [x] **E0. Drive telemetry.** (Added 2026-10-13 at the user's request: nothing was collected before.)
@@ -125,8 +135,16 @@ Phase 1 delivered the AI parsing layer, the planner UI and the data model. Phase
       `POST /api/drives/[id]/events` appends batches of ≤ 500 and closes the session on an `end` event.
       Browser side: `lib/telemetry/driveLogger.ts` over the pure `batcher.ts` (flush every 15 s or 60
       events, `sendBeacon` on page hide, "abandoned" on pagehide without an explicit end). CI's schema
-      job smoke-tests the tables. Still to do before launch: consent copy beyond the one-line notice
-      under Start drive, a retention window, and a Supabase RLS policy once auth exists. (PR #19)
+      job smoke-tests the tables. (PR #19) RLS came with E2 (PR #22). Consent, retention and deletion
+      decided by the user on 2026-10-21 (ISSUES #18 → R6): the notice "Routes records your position
+      once a second during the drive to improve routing and turn cues. Drives made while signed in are
+      linked to your account and can be deleted from My drives." sits under Start drive (short line +
+      "What is recorded?" disclosure) and on `/me`; `retain_drive_telemetry()` keeps full 1 Hz detail
+      for 30 days, thins `fix` events to the first per minute, deletes the drive 6 months after
+      `started_at` (simulated drives included), nightly via pg_cron on Supabase (enabled from the
+      schema; CI only gets a NOTICE); anonymous drives are deletable by the device that made them
+      (`DELETE /api/drives?client_id=`, "Delete this device's drive history" on `/me`) and "Delete my
+      drive history" also covers the device's pre-sign-in drives. CI smoke-tests both. (PR #28)
 - [x] **E1. Save AI routes.** "Start drive" first `POST /api/routes/save`s the chosen candidate as an
       unlisted `routes` row (`source = ai_generated`, `ai_query` / `ai_model` / `ai_prompt`, plus new
       `ai_score` and `steps` jsonb columns, blurb as description, tags from the query, start / end

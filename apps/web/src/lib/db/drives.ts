@@ -15,9 +15,10 @@ import type { DriveEvent, DriveStartRequest } from "@routes/shared";
 
 import { getDb } from "./client";
 
-export type DriveDbResult = { ok: true; inserted: number } | { ok: false; code: "db_unconfigured" | "db_error" | "not_found" | "forbidden"; message: string };
+export type DriveDbFailure = { ok: false; code: "db_unconfigured" | "db_error" | "not_found" | "forbidden"; message: string };
+export type DriveDbResult = { ok: true; inserted: number } | DriveDbFailure;
 
-function failure(code: Exclude<DriveDbResult, { ok: true }>["code"], message: string): DriveDbResult {
+function failure(code: DriveDbFailure["code"], message: string): DriveDbFailure {
   return { ok: false, code, message };
 }
 
@@ -25,12 +26,17 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message || error.name : String(error);
 }
 
-/** Open a session; `userId` is the signed-in driver (E2) or null for anonymous drives. */
+/**
+ * Open a session; `userId` is the signed-in driver (E2) or null for anonymous
+ * drives. Re-opening an existing session only fills in a missing `route_id`
+ * (D4: a save that completed after the drive started), and only from the same
+ * client; nothing else about the session changes.
+ */
 export async function openDriveSession(req: DriveStartRequest, userId: string | null = null): Promise<DriveDbResult> {
   const db = getDb();
   if (!db) return failure("db_unconfigured", "DATABASE_URL is not set.");
   try {
-    const rows = await db`
+    const rows = await db<{ inserted: boolean }[]>`
       INSERT INTO drive_sessions (id, client_id, user_id, route_id, candidate_id, source, distance_m, duration_s,
                                   drive_query, offered, chosen_index, units, simulated, device, started_at)
       VALUES (${req.id}, ${req.client_id}, ${userId},
@@ -38,10 +44,12 @@ export async function openDriveSession(req: DriveStartRequest, userId: string | 
               ${req.candidate.id}, ${req.candidate.source}, ${req.candidate.distance_m}, ${req.candidate.duration_s},
               ${req.query ? db.json(req.query) : null}, ${db.json(req.offered)}, ${req.chosen_index},
               ${req.units}, ${req.simulated}, ${db.json(req.device)}, ${new Date(req.started_at)})
-      ON CONFLICT (id) DO NOTHING
-      RETURNING id
+      ON CONFLICT (id) DO UPDATE
+        SET route_id = COALESCE(drive_sessions.route_id, EXCLUDED.route_id)
+        WHERE drive_sessions.client_id = EXCLUDED.client_id
+      RETURNING (xmax = 0) AS inserted
     `;
-    return { ok: true, inserted: rows.length };
+    return { ok: true, inserted: rows[0]?.inserted ? 1 : 0 };
   } catch (error) {
     console.warn("[telemetry] could not open drive session:", errorMessage(error));
     return failure("db_error", errorMessage(error));
@@ -94,6 +102,23 @@ function toRow(db: Sql, sessionId: string, event: DriveEvent): EventRow {
   void _kind;
   void _t;
   return { ...base, data: db.json(rest) };
+}
+
+/**
+ * Erase every drive this browser made without signing in (ISSUES.md #18, decided
+ * 2026-10-21). Sessions with a `user_id` are left alone: those belong to the
+ * account and go through DELETE /api/me/drives. Events cascade.
+ */
+export async function deleteDeviceDrives(clientId: string): Promise<{ ok: true; deleted: number } | DriveDbFailure> {
+  const db = getDb();
+  if (!db) return failure("db_unconfigured", "DATABASE_URL is not set.");
+  try {
+    const rows = await db`DELETE FROM drive_sessions WHERE client_id = ${clientId} AND user_id IS NULL RETURNING id`;
+    return { ok: true, deleted: rows.length };
+  } catch (error) {
+    console.warn("[telemetry] could not delete device drives:", errorMessage(error));
+    return failure("db_error", errorMessage(error));
+  }
 }
 
 export async function appendDriveEvents(sessionId: string, clientId: string, events: readonly DriveEvent[]): Promise<DriveDbResult> {

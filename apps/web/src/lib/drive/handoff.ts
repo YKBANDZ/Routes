@@ -26,6 +26,18 @@ export interface DriveHandoff {
   chosen_index: number;
   /** `routes.id` once the candidate has been saved (E1); the shareable drive id. */
   route_id: string | null;
+  /**
+   * Set when "Start drive" could not save the route (D4): what the drive
+   * screen needs to try again (the prompt and model are provenance for the
+   * row) and the error code the planner saw, for telemetry.
+   */
+  pending_save: PendingSave | null;
+}
+
+export interface PendingSave {
+  prompt: string;
+  model: string;
+  error: string;
 }
 
 export interface StashOptions {
@@ -34,6 +46,9 @@ export interface StashOptions {
   chosen_index?: number;
   session_id?: string | null;
   route_id?: string | null;
+  pending_save?: PendingSave | null;
+  /** Store under this id instead of the derived one (a late save keeps the URL's planner id). */
+  key?: string;
 }
 
 /** The id used in the URL: the saved route's id when there is one, else the planner's own (e.g. "loop-45"). */
@@ -43,7 +58,7 @@ export function driveIdFor(candidate: RouteCandidate, routeId: string | null = n
 
 /** Store the candidate for the drive page; returns the id to navigate to, or null when storage is unavailable. */
 export function stashCandidate(candidate: RouteCandidate, avoid: readonly Avoidance[] = [], options: StashOptions = {}): string | null {
-  const id = driveIdFor(candidate, options.route_id ?? null);
+  const id = options.key ?? driveIdFor(candidate, options.route_id ?? null);
   try {
     const handoff: DriveHandoff = {
       candidate,
@@ -53,6 +68,7 @@ export function stashCandidate(candidate: RouteCandidate, avoid: readonly Avoida
       offered: options.offered ?? [],
       chosen_index: options.chosen_index ?? 0,
       route_id: options.route_id ?? null,
+      pending_save: options.pending_save ?? null,
     };
     window.sessionStorage.setItem(PREFIX + id, JSON.stringify(handoff));
     return id;
@@ -93,10 +109,16 @@ export function parseStashedHandoff(raw: string | null): DriveHandoff | null {
       offered: Array.isArray(extra.offered) ? (extra.offered as DriveCandidateSummary[]) : [],
       chosen_index: typeof extra.chosen_index === "number" ? extra.chosen_index : 0,
       route_id: typeof extra.route_id === "string" ? extra.route_id : null,
+      pending_save: isPendingSave(extra.pending_save) ? extra.pending_save : null,
     };
   } catch {
     return null;
   }
+}
+
+function isPendingSave(value: unknown): value is PendingSave {
+  const p = value as Partial<PendingSave> | null;
+  return typeof p === "object" && p !== null && typeof p.prompt === "string" && typeof p.model === "string" && typeof p.error === "string";
 }
 
 /** Load a stashed handoff, or null when it is missing or unreadable. */
@@ -114,6 +136,7 @@ export function handoffFromSaved(route: SavedRoute, offered: DriveCandidateSumma
     offered,
     chosen_index: 0,
     route_id: route.id,
+    pending_save: null,
   };
 }
 

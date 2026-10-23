@@ -418,7 +418,7 @@ CREATE TABLE IF NOT EXISTS drive_events (
   id            bigserial PRIMARY KEY,
   session_id    uuid NOT NULL REFERENCES drive_sessions(id) ON DELETE CASCADE,
   recorded_at   timestamptz NOT NULL,
-  kind          text NOT NULL CHECK (kind IN ('fix', 'cue', 'off_route', 'on_route', 'guide_requested', 'guide_received', 'guide_failed', 'end')),
+  kind          text NOT NULL CHECK (kind IN ('fix', 'cue', 'off_route', 'on_route', 'guide_requested', 'guide_received', 'guide_failed', 'save_failed', 'end')),
   -- Fix fields (null for other kinds). `point` is derived from lng/lat by trigger
   -- so bulk inserts stay plain parameter lists.
   lng           double precision,
@@ -558,3 +558,100 @@ SELECT r.id, r.title, r.description, r.source, r.tags,
   FROM routes r
   LEFT JOIN users u ON u.id = r.author_id
  WHERE r.visibility = 'public';
+
+-- =============================================================================
+--  Drive polish (Phase 2 D4, 2026-10-19)
+-- =============================================================================
+--  The second real drive (2026-10-19) arrived with its telemetry intact but the
+--  route save at "Start drive" failed silently, so the drive never reached
+--  "My drives". The drive screen now retries the save and reports either
+--  failure as a `save_failed` event (stage planner | drive, error code); a
+--  successful late save re-sends the session start with the route id, which
+--  `openDriveSession` fills in on conflict (apps/web/src/lib/db/drives.ts).
+ALTER TABLE drive_events DROP CONSTRAINT IF EXISTS drive_events_kind_check;
+ALTER TABLE drive_events ADD CONSTRAINT drive_events_kind_check
+  CHECK (kind IN ('fix', 'cue', 'off_route', 'on_route', 'guide_requested', 'guide_received', 'guide_failed', 'save_failed', 'end'));
+
+-- =============================================================================
+--  Telemetry consent, retention and deletion (Phase 2 E0, decided 2026-10-21)
+-- =============================================================================
+--  ISSUES.md #18. The user's decisions, implemented here and in the web app:
+--
+--   1. Notice under "Start drive" and on My drives (DRIVE_TELEMETRY_NOTICE in
+--      packages/shared/src/telemetry.ts).
+--   2. Retention: full 1 Hz detail for 30 days, then each drive's `fix` events
+--      are thinned to the first fix of every minute (all other event kinds are
+--      kept), and the whole drive (`drive_sessions` row, events by cascade) is
+--      deleted six months after `started_at`. Simulated drives follow the same
+--      rules. `retain_drive_telemetry()` below does both passes and is
+--      idempotent; `thinned_at` marks sessions already thinned so a nightly run
+--      only touches the drives that crossed the 30-day line since the last one.
+--   3. Anonymous deletion: drives made without signing in carry the browser's
+--      random `client_id`; `DELETE /api/drives?client_id=` removes every session
+--      with that id and no `user_id`. Signed-in deletion (`DELETE /api/me/drives`)
+--      also covers the device's anonymous drives. Plain DELETEs in
+--      apps/web/src/lib/db/drives.ts and users.ts; nothing extra is needed here.
+--
+--  Scheduling: Supabase ships pg_cron, so the DO block at the end enables it and
+--  registers a nightly run (03:17 UTC) when the extension is available; plain
+--  PostGIS in CI has no pg_cron and only gets a NOTICE, so this file still
+--  applies there. The job runs as the role that applied the schema (the table
+--  owner), which bypasses row-level security.
+ALTER TABLE drive_sessions ADD COLUMN IF NOT EXISTS thinned_at timestamptz;  -- when fixes were thinned to 1/min
+CREATE INDEX IF NOT EXISTS drive_sessions_unthinned_idx ON drive_sessions (started_at) WHERE thinned_at IS NULL;
+
+-- Returns one row of counts. `p_now` exists so a test can move the clock.
+CREATE OR REPLACE FUNCTION retain_drive_telemetry(p_now timestamptz DEFAULT now())
+RETURNS TABLE (deleted_sessions integer, thinned_sessions integer, deleted_fixes integer) AS $$
+DECLARE
+  v_deleted_sessions integer := 0;
+  v_thinned_sessions integer := 0;
+  v_deleted_fixes    integer := 0;
+BEGIN
+  -- Pass 1: drives older than six months go entirely (drive_events cascade).
+  WITH gone AS (
+    DELETE FROM drive_sessions
+     WHERE started_at < p_now - interval '6 months'
+     RETURNING id
+  )
+  SELECT count(*) INTO v_deleted_sessions FROM gone;
+
+  -- Pass 2: drives older than 30 days keep the first fix of each minute. One
+  -- statement: mark the sessions, rank their fixes per minute, drop the rest.
+  WITH targets AS (
+    UPDATE drive_sessions
+       SET thinned_at = p_now
+     WHERE thinned_at IS NULL AND started_at < p_now - interval '30 days'
+     RETURNING id
+  ), ranked AS (
+    SELECT e.id,
+           row_number() OVER (PARTITION BY e.session_id, date_trunc('minute', e.recorded_at)
+                              ORDER BY e.recorded_at, e.id) AS n
+      FROM drive_events e
+      JOIN targets t ON t.id = e.session_id
+     WHERE e.kind = 'fix'
+  ), removed AS (
+    DELETE FROM drive_events WHERE id IN (SELECT id FROM ranked WHERE n > 1)
+    RETURNING id
+  )
+  SELECT (SELECT count(*) FROM targets), (SELECT count(*) FROM removed)
+    INTO v_thinned_sessions, v_deleted_fixes;
+
+  deleted_sessions := v_deleted_sessions;
+  thinned_sessions := v_thinned_sessions;
+  deleted_fixes    := v_deleted_fixes;
+  RETURN NEXT;
+END;
+$$ LANGUAGE plpgsql;
+
+-- Nightly schedule where pg_cron exists (Supabase); a NOTICE elsewhere (CI).
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'pg_cron') THEN
+    CREATE EXTENSION IF NOT EXISTS pg_cron;
+    PERFORM cron.schedule('retain-drive-telemetry', '17 3 * * *', 'SELECT retain_drive_telemetry()');
+    RAISE NOTICE 'pg_cron job retain-drive-telemetry scheduled (03:17 UTC daily)';
+  ELSE
+    RAISE NOTICE 'pg_cron is not available on this server; run SELECT retain_drive_telemetry() from an external scheduler';
+  END IF;
+END $$;

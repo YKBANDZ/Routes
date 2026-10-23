@@ -27,6 +27,15 @@ export function getClientId(): string {
   }
 }
 
+/** The browser's id if it has ever driven, without minting one (for "Delete this device's drive history"). */
+export function peekClientId(): string | null {
+  try {
+    return window.localStorage.getItem(CLIENT_ID_KEY) ?? memoryClientId;
+  } catch {
+    return memoryClientId;
+  }
+}
+
 export function newSessionId(): string {
   return crypto.randomUUID();
 }
@@ -91,6 +100,18 @@ export class DriveLogger {
     document.removeEventListener("visibilitychange", this.onVisibility);
     window.removeEventListener("pagehide", this.onPageHide);
     this.flush(true);
+  }
+
+  /**
+   * A save that completed after the drive started (D4): re-send the start
+   * with the route id. The server fills a session's missing `route_id` and
+   * leaves everything else alone, so this is safe at any point in the drive.
+   */
+  attachRoute(routeId: string): void {
+    if (this.start.route_id === routeId) return;
+    this.start.route_id = routeId;
+    this.opened = false;
+    void this.open();
   }
 
   /** Queue a fix, at most one per second. */

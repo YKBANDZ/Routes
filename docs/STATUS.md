@@ -1,6 +1,6 @@
 # Project status — session handoff
 
-Last updated: 2026-10-18 (E3). Update this file at the end of every session (see `CLAUDE.md`).
+Last updated: 2026-10-23 (telemetry consent, retention and anonymous deletion, PR #28, on top of D4 / PR #26). Update this file at the end of every session (see `CLAUDE.md`).
 
 ## Where we are
 
@@ -9,10 +9,16 @@ scorer, community lookup, curate endpoint with AI blurbs, clarifying-question lo
 complete, section D (drive screen, turn cues, off-route handling) is built, drive
 telemetry (E0) records every drive, routes are saved and shareable (E1), drivers can
 sign in and own their routes (E2), and published routes appear on `/explore` with upvotes (E3).
-All merged into `develop` via PRs #1–#23 with green CI (E2 and E3 merged on 2026-10-18). The first real drive happened on 2026-10-13
-(web app on a phone through a Cloudflare tunnel): map and position tracked in real time;
-cue advancement and the off-route note were not confirmed by eye (see ISSUES.md #16). `main` still holds only the initial scaffold; promote `develop` →
-`main` once a route has been driven for real with D1–D3.
+All merged into `develop` via PRs #1–#24 with green CI (E2 and E3 merged on 2026-10-18), and
+`develop` was promoted to `main` (PR #25, 2026-10-18) for the Vercel deployment: project
+`routes-app`, production branch `main`, root directory `apps/web`, env vars set by the user;
+the public URL is in the Vercel dashboard (the bare `routes-app.vercel.app` name belongs to
+someone else). Two real drives so far: 2026-10-13 (tunnel; map and position only) and
+2026-10-19 (Vercel, signed in, iPhone Safari): cues advanced, the off-route banner,
+"Guide me back" and arrival all worked (ISSUES.md R4). That drive also found three gaps, fixed
+as D4 on `feature/drive-polish`: the route save at "Start drive" failed silently so the drive
+never reached My drives, the driven part of the route was not distinguishable, and arrival
+had no End drive button.
 
 ### Working end to end today (web, `npm run dev`, http://localhost:3000)
 
@@ -62,6 +68,21 @@ cue advancement and the off-route note were not confirmed by eye (see ISSUES.md 
    `POST /api/drives/[id]/events`. Simulated drives are flagged, so filter
    `simulated = false` for real data. Read it with SQL on Supabase, e.g.
    `SELECT outcome, count(*) FROM drive_sessions WHERE NOT simulated GROUP BY 1`.
+   Consent, retention and deletion (decided 2026-10-21, ISSUES R6, PR #28): the notice
+   "Routes records your position once a second during the drive to improve routing and turn
+   cues. Drives made while signed in are linked to your account and can be deleted from My
+   drives." is a short line under Start drive with a "What is recorded?" disclosure (full
+   wording + retention rule) and appears in full on `/me`; the wording is
+   `DRIVE_TELEMETRY_NOTICE` in `packages/shared` so mobile can reuse it. Retention:
+   `retain_drive_telemetry()` (db/schema.sql) keeps full 1 Hz detail for 30 days, then thins
+   `fix` events to the first per minute (`drive_sessions.thinned_at` marks done drives), and
+   deletes the drive 6 months after `started_at`, simulated drives included; pg_cron runs it
+   nightly at 03:17 UTC on Supabase (job `retain-drive-telemetry`, enabled by `db:apply`
+   itself). Anonymous drives: `DELETE /api/drives?client_id=<uuid>` and "Delete this device's
+   drive history" on `/me` (anonymous view) erase everything the browser's `client_id` made
+   without an account; signed-in "Delete my drive history" also passes the `client_id` so the
+   device's pre-sign-in drives go too. Nothing on Supabase is older than 30 days yet, so the
+   first thinning happens around 2026-11-12.
 6. `GET /api/health` reports ai / db / maps status (all green with current `.env.local`).
 7. Accounts (E2): "Sign in" in the site header → `/sign-in` → email magic link (Google and
    Apple appear once their providers are enabled in Supabase; the page reads the project's
@@ -121,42 +142,63 @@ on a physical phone. Map, routing and the recorder are not in the mobile app yet
 |---|---|
 | Anthropic | Key set, credits added, live parse verified. |
 | Mapbox | Public token set and validated (geocoding, directions with annotations, map tiles). |
-| Supabase | Project in eu-west-1 (Ireland). PostGIS 3.3.7, full schema applied (10 tables, RLS on since E2). `DATABASE_URL` is the IPv4 **session pooler** (port 5432) since 2026-10-12; health green, `npm run db:seed` run, community lookup verified live (Ditchling loop returned). Use the **transaction pooler** (port 6543) in Vercel's env when deploying. Publishable key and secret key set; `NEXT_PUBLIC_SUPABASE_URL` corrected to the project URL on 2026-10-14 (it held the `/rest/v1/` service URL). Auth: **email magic link works** (built-in SMTP, 2 emails/hour); **Google and Apple not configured** (ISSUES #10, steps below); JWT signing is the legacy symmetric secret and the redirect allow-list is untouched (ISSUES #19). |
+| Supabase | Project in eu-west-1 (Ireland). PostGIS 3.3.7, full schema applied (10 tables, RLS on since E2). `DATABASE_URL` is the IPv4 **session pooler** (port 5432) since 2026-10-12; health green, `npm run db:seed` run, community lookup verified live (Ditchling loop returned). Use the **transaction pooler** (port 6543) in Vercel's env when deploying. Publishable key and secret key set; `NEXT_PUBLIC_SUPABASE_URL` corrected to the project URL on 2026-10-14 (it held the `/rest/v1/` service URL). Auth: **email magic link, Google and Apple all enabled** (Google/Apple configured by the user, confirmed 2026-10-21; magic links still on the built-in SMTP, 2 emails/hour); JWT signing is the legacy symmetric secret (ISSUES #19). **pg_cron 1.6.4** enabled on 2026-10-21 by `npm run db:apply`; job `retain-drive-telemetry` (03:17 UTC daily) is live, check runs with `SELECT * FROM cron.job_run_details ORDER BY start_time DESC LIMIT 5`. |
 | Vercel | Not set up yet. |
 | Apple Developer / Google Play | Not set up yet. |
 
 ## In progress
 
-Nothing mid-flight. `develop` is clean at the merge of PR #23 (E3 explore feed; #22 E2 auth
-went in just before it). The user's plan (2026-10-14): finish E3 (done), deploy the web app
-to Vercel so people can use it, then Phase 3 and the native app. The schema on Supabase
-matches `db/schema.sql` as of E3.
+**Telemetry consent, retention and anonymous deletion** (PR #28, `feature/telemetry-retention`
+into `develop`, written 2026-10-21, merged with `develop` at PR #26 on 2026-10-23, waiting for
+"merge 28"): the notice wording, `retain_drive_telemetry()` on pg_cron and device-level deletion
+(ISSUES #18 → R6; details under "Working end to end", item 5). The schema on Supabase already
+includes the D4 `save_failed` kind, the retention function and the cron job. The user's order
+for promotion to `main`: #28, then #27, #29 and #30.
+
+**D4 drive polish** (PR #26 into `develop`, 2026-10-19, merged 2026-10-23), from the
+second real drive:
+
+- Save robustness: "Start drive" waits up to 12 s (was 8) via the shared
+  `lib/routes/saveClient.ts`; on failure the handoff carries `pending_save` (prompt, model,
+  error code) and the drive screen retries once with a 25 s budget, re-stashes the route id
+  under the URL's planner id, re-sends the telemetry start so `drive_sessions.route_id` is
+  filled (`openDriveSession` now updates a null `route_id` on conflict, same client only) and
+  shows the Share button. Either failure is logged as a `save_failed` event (stage planner or
+  drive, error code) and a dismissable notice says the drive will not appear in My drives.
+- The driven part of the route is drawn grey (`RouteMap` `progress` prop → `line-gradient`
+  on a `lineMetrics` source), amber ahead, so a road the loop covers twice reads correctly.
+- "You've arrived" has an End drive button; ending lands on `/me` when signed in with a
+  saved route, else the planner.
+
+The schema on Supabase matches `db/schema.sql` as of PR #28 (D4's `save_failed` event kind
+plus the retention function and cron job). The user's plan: Phase 3 and the native app next,
+with the deployment now live.
 
 ## Next, in order (see `docs/PHASE_2.md` for detail)
 
-1. **Deploy**: Vercel project for `apps/web` (transaction pooler on 6543, `NEXT_PUBLIC_*`
-   and server secrets), Supabase URL configuration for the production domain (Site URL,
-   redirect allow-list), a real SMTP provider for magic links, asymmetric JWT keys
-   (ISSUES #19), then promote `develop` → `main`. The DB-backed geocode / Directions cache
-   (ISSUES #5) matters once there is more than one instance.
-2. **Google and Apple sign-in** once the credentials exist (ISSUES #10; steps below).
-3. **Second real drive** with D2 + D3 on the phone (ISSUES.md #16): confirm cues flip at
-   the right moment, leave the route on purpose and watch the off-route banner, the dashed
-   line and "Guide me back". Tune `OFF_ROUTE_M` / `CUE_PASSED_M` from that.
-4. Mobile parity (Phase 3): sign-in on the phone sends `Authorization: Bearer <access
+1. **Merge PR #26 (D4)**, redeploy (Vercel builds `main` on the next promotion; `develop`
+   builds as a preview), and on the next drive check My drives afterwards. If the save fails
+   again the `save_failed` event in `drive_events` names the stage and error code; the
+   Vercel function log for `POST /api/routes/save` has the server side (ISSUES #21).
+2. **Deploy follow-ups**: Supabase Site URL and redirect list for the Vercel domain, a real
+   SMTP provider, asymmetric JWT keys (ISSUES #19), the Functions region in Europe, and the
+   DB-backed geocode / Directions cache (ISSUES #5) now that each function instance starts
+   cold. Switch Vercel's production branch to `main` if it was set to `develop` during setup.
+3. Mobile parity (Phase 3): sign-in on the phone sends `Authorization: Bearer <access
    token>` to the same API (already accepted), then map + routing + clarifying loop in the
    Plan tab, the drive screen with cues and off-route, and the recorder.
-5. Feed v1 when there are real routes to show: pagination, "near me" ordering (the view
+4. Feed v1 when there are real routes to show: pagination, "near me" ordering (the view
    already carries `start_point_geojson`), server rendering of `/explore` for sharing, seed
    `route_votes` instead of fake counts (ISSUES #20), downvotes if wanted (the API already
    accepts `-1`).
-6. Deferred from C3 (see ISSUES.md #1, #3, #13): `driving-traffic` profile for the final
+5. Deferred from C3 (see ISSUES.md #1, #3, #13): `driving-traffic` profile for the final
    candidates so flow sees congestion; map-match stored community routes to recover
    annotations (which would also give them steps for D2).
 
-## Enabling Google and Apple sign-in (user action, ISSUES #10)
+## Enabling Google and Apple sign-in (done 2026-10-21; kept for a second environment)
 
-The code is done; each provider is a dashboard job. Supabase's callback URL for both is
+Both providers are enabled on the project (ISSUES R5). The steps below are what it took, for
+a staging project or a re-key. The code is done; each provider is a dashboard job. Supabase's callback URL for both is
 `https://<project-ref>.supabase.co/auth/v1/callback` (shown on each provider's page under
 Authentication → Providers in the Supabase dashboard).
 
@@ -214,9 +256,13 @@ Everything a session could not fix is logged with its reason in `docs/ISSUES.md`
   cache before multi-instance deployment.
 - No terrain source yet, so the scenery score has no elevation term and coastal / forest /
   mountain archetypes lean on the minor-road mix.
-- The drive screen has only run on simulated GPS; heading availability, accuracy and the
-  wake lock on a real phone are unverified (ISSUES.md #16). The `?sim=1` playback is
+- Real-phone behaviour confirmed on 2026-10-19 (iPhone, Safari): 1 Hz fixes at ±5 m, cues
+  advancing, off-route after 200 m, guide leg fetched, arrival detected. Still untested:
+  the wake lock on iOS Safari, long drives, poor signal. The `?sim=1` playback is
   development-only (`NODE_ENV !== "production"`).
+- The route save on the 2026-10-19 drive failed on Vercel with no record of why (the planner
+  only logged null). D4 adds the retry and the `save_failed` event; the cause is ISSUES #21
+  until the next drive shows either a saved route or an error code.
 - Turn cues are text and icon only: no voice, and Mapbox's instruction wording is shown as
   is ("Turn left onto High Street/B2112."). Community routes have no steps until they are
   map-matched or saved with them (E1).
@@ -229,6 +275,10 @@ Everything a session could not fix is logged with its reason in `docs/ISSUES.md`
 - Authenticated API calls verify the session with a round trip to Supabase Auth because the
   project still signs JWTs with the symmetric secret (ISSUES #19). Magic-link emails are
   capped at 2 per hour on Supabase's built-in SMTP.
+- Telemetry retention runs only where pg_cron exists (Supabase). CI applies the schema on
+  plain PostGIS and calls `retain_drive_telemetry()` by hand in its smoke test; a Vercel cron
+  route was not needed. The anonymous delete is keyed on the browser's `client_id` alone:
+  clearing site data orphans those drives until the 6-month deletion, by design.
 - The seeded community routes carry hand-written `upvote_count`s (Cat and Fiddle 9,
   Ditchling 4) with no `route_votes` rows, so the first real vote on one resets the count to
   the sum of actual votes (the Ditchling loop went 4 → 1 → 0 during E3 testing). Cosmetic
@@ -243,7 +293,6 @@ Everything a session could not fix is logged with its reason in `docs/ISSUES.md`
 
 ## Open questions for the user
 
-- Google OAuth client and Sign in with Apple credentials for Supabase Auth (steps above).
 - Supabase dashboard settings for E2: redirect allow-list, asymmetric JWT keys, SMTP
   provider (ISSUES #19).
 - iOS bundle identifier: `com.routes.mobile` is a placeholder; decide before TestFlight.
