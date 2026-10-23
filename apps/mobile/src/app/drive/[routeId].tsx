@@ -187,7 +187,7 @@ export default function DriveScreen() {
     if (!handoff || !track) return;
     const pending = handoff.pending_save;
     if (!pending || handoff.route_id || !handoff.query || handoff.candidate.source !== "generated") return;
-    // TODO(D4, PR #26): log a `save_failed` event (stage "planner", code pending.error) once the event kind is in the shared schema.
+    loggerRef.current?.log({ kind: "save_failed", t: Date.now(), stage: "planner", code: pending.error });
     let cancelled = false;
     void saveCandidate(handoff.candidate, handoff.query, pending.prompt, pending.model, LATE_SAVE_TIMEOUT_MS).then((outcome) => {
       if (cancelled) return;
@@ -196,7 +196,7 @@ export default function DriveScreen() {
         loggerRef.current?.attachRoute(outcome.id);
         setLateSave({ kind: "saved", id: outcome.id });
       } else {
-        // TODO(D4, PR #26): log a `save_failed` event (stage "drive", code outcome.error) once the event kind is in the shared schema.
+        loggerRef.current?.log({ kind: "save_failed", t: Date.now(), stage: "drive", code: outcome.error ?? "unknown" });
         setLateSave({ kind: "failed" });
       }
     });

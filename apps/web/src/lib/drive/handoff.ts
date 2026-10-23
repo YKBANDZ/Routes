@@ -7,26 +7,23 @@
  * browser-only and soft-fails: a blocked storage just means the drive page
  * reports the route as unavailable.
  */
-import { DriveQuerySchema, type Avoidance, type DriveCandidateSummary, type DriveQuery, type RouteCandidate, type SavedRoute } from "@routes/shared";
+import {
+  DriveQuerySchema,
+  driveIdFor,
+  handoffFromSaved,
+  type Avoidance,
+  type DriveCandidateSummary,
+  type DriveHandoff,
+  type DriveQuery,
+  type PendingSave,
+  type RouteCandidate,
+} from "@routes/shared";
+
+/** The handoff shape and its helpers are shared with the mobile app (@routes/shared drive-handoff.ts); re-exported for existing callers. */
+export { driveIdFor, handoffFromSaved };
+export type { DriveHandoff, PendingSave };
 
 const PREFIX = "routes:drive:";
-
-/**
- * What the drive page needs: the candidate, the exclusions for a guide back
- * onto it (D3), and what the telemetry session records (the query, what the
- * picker offered, and a session id generated here so a reload keeps logging
- * into the same session).
- */
-export interface DriveHandoff {
-  candidate: RouteCandidate;
-  avoid: Avoidance[];
-  session_id: string | null;
-  query: DriveQuery | null;
-  offered: DriveCandidateSummary[];
-  chosen_index: number;
-  /** `routes.id` once the candidate has been saved (E1); the shareable drive id. */
-  route_id: string | null;
-}
 
 export interface StashOptions {
   query?: DriveQuery | null;
@@ -34,16 +31,14 @@ export interface StashOptions {
   chosen_index?: number;
   session_id?: string | null;
   route_id?: string | null;
-}
-
-/** The id used in the URL: the saved route's id when there is one, else the planner's own (e.g. "loop-45"). */
-export function driveIdFor(candidate: RouteCandidate, routeId: string | null = null): string {
-  return routeId ?? candidate.feature.properties.id;
+  pending_save?: PendingSave | null;
+  /** Store under this id instead of the derived one (a late save keeps the URL's planner id). */
+  key?: string;
 }
 
 /** Store the candidate for the drive page; returns the id to navigate to, or null when storage is unavailable. */
 export function stashCandidate(candidate: RouteCandidate, avoid: readonly Avoidance[] = [], options: StashOptions = {}): string | null {
-  const id = driveIdFor(candidate, options.route_id ?? null);
+  const id = options.key ?? driveIdFor(candidate, options.route_id ?? null);
   try {
     const handoff: DriveHandoff = {
       candidate,
@@ -53,6 +48,7 @@ export function stashCandidate(candidate: RouteCandidate, avoid: readonly Avoida
       offered: options.offered ?? [],
       chosen_index: options.chosen_index ?? 0,
       route_id: options.route_id ?? null,
+      pending_save: options.pending_save ?? null,
     };
     window.sessionStorage.setItem(PREFIX + id, JSON.stringify(handoff));
     return id;
@@ -93,28 +89,21 @@ export function parseStashedHandoff(raw: string | null): DriveHandoff | null {
       offered: Array.isArray(extra.offered) ? (extra.offered as DriveCandidateSummary[]) : [],
       chosen_index: typeof extra.chosen_index === "number" ? extra.chosen_index : 0,
       route_id: typeof extra.route_id === "string" ? extra.route_id : null,
+      pending_save: isPendingSave(extra.pending_save) ? extra.pending_save : null,
     };
   } catch {
     return null;
   }
 }
 
+function isPendingSave(value: unknown): value is PendingSave {
+  const p = value as Partial<PendingSave> | null;
+  return typeof p === "object" && p !== null && typeof p.prompt === "string" && typeof p.model === "string" && typeof p.error === "string";
+}
+
 /** Load a stashed handoff, or null when it is missing or unreadable. */
 export function loadHandoff(id: string): DriveHandoff | null {
   return parseStashedHandoff(readStashedCandidate(id));
-}
-
-/** A handoff for a route loaded from the database (a shared link, or a new tab). */
-export function handoffFromSaved(route: SavedRoute, offered: DriveCandidateSummary[]): DriveHandoff {
-  return {
-    candidate: route.candidate,
-    avoid: route.query?.avoid ?? [],
-    session_id: null,
-    query: route.query,
-    offered,
-    chosen_index: 0,
-    route_id: route.id,
-  };
 }
 
 function isCandidate(value: unknown): value is RouteCandidate {

@@ -48,8 +48,10 @@ import {
 
 import { RouteMap } from "@/components/map/RouteMap";
 import { useDrivePosition, type DriveFix, type SimulationOptions } from "@/hooks/useDrivePosition";
+import { useCurrentUser } from "@/lib/auth/currentUser";
 import { buildCues, formatCueDistance, nextCue, primaryInstruction } from "@routes/shared";
 import { handoffFromSaved, parseStashedHandoff, readStashedCandidate, stashCandidate, type DriveHandoff } from "@/lib/drive/handoff";
+import { LATE_SAVE_TIMEOUT_MS, saveCandidate } from "@/lib/routes/saveClient";
 import { isRouteId } from "@routes/shared";
 import {
   INITIAL_OFF_ROUTE,
@@ -86,12 +88,16 @@ type LoadState = { kind: "loading" } | { kind: "missing" } | { kind: "ready"; ha
 
 type GuideStatus = "idle" | "loading" | "error";
 
+/** The drive screen's own attempt at the save the planner could not finish (D4); null while it is still trying. */
+type LateSave = { kind: "saved"; id: string } | { kind: "failed" } | null;
+
 /** sessionStorage never notifies; the snapshot is read once per render. */
 const subscribeNever = () => () => {};
 
 export function DriveScreen({ routeId, units = DEFAULT_UNITS }: DriveScreenProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const me = useCurrentUser();
 
   // The candidate lives in sessionStorage, so it can only be read in the
   // browser: the server snapshot is "unknown" and hydration fills it in.
@@ -255,6 +261,33 @@ export function DriveScreen({ routeId, units = DEFAULT_UNITS }: DriveScreenProps
     };
   }, [handoff, track, units, simulated]);
 
+  // --- Late save (D4): the planner gave up waiting; try once more from here -----------
+  // Runs after the logger effect above so the planner's failure is logged first.
+  const [lateSave, setLateSave] = useState<LateSave>(null);
+  const [saveNoticeDismissed, setSaveNoticeDismissed] = useState(false);
+  useEffect(() => {
+    if (!handoff || !track) return;
+    const pending = handoff.pending_save;
+    if (!pending || handoff.route_id || !handoff.query || handoff.candidate.source !== "generated") return;
+    loggerRef.current?.log({ kind: "save_failed", t: Date.now(), stage: "planner", code: pending.error });
+    let cancelled = false;
+    void saveCandidate(handoff.candidate, handoff.query, pending.prompt, pending.model, LATE_SAVE_TIMEOUT_MS).then((outcome) => {
+      if (cancelled) return;
+      if (outcome.id) {
+        // Keep the URL's planner id working on reload, with the route attached and nothing left pending.
+        stashCandidate(handoff.candidate, handoff.avoid, { ...handoff, route_id: outcome.id, pending_save: null, key: routeId });
+        loggerRef.current?.attachRoute(outcome.id);
+        setLateSave({ kind: "saved", id: outcome.id });
+      } else {
+        loggerRef.current?.log({ kind: "save_failed", t: Date.now(), stage: "drive", code: outcome.error ?? "unknown" });
+        setLateSave({ kind: "failed" });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [handoff, track, routeId]);
+
   // Cue changes and arrival are logged from their derived values.
   const cueIndex = cue?.cue.index ?? null;
   const cueType = cue?.cue.step.maneuver_type ?? null;
@@ -366,13 +399,14 @@ export function DriveScreen({ routeId, units = DEFAULT_UNITS }: DriveScreenProps
   // --- Keep the screen awake while driving ---------------------------------------
   useWakeLock(load.kind === "ready");
 
+  // --- Share (E1): the saved route's link ------------------------------------------
+  const routeId_saved = handoff?.route_id ?? (lateSave?.kind === "saved" ? lateSave.id : null);
+
+  /** Leave the drive: a signed-in driver with a saved route lands on My drives, anyone else on the planner. */
   const endDrive = useCallback(() => {
     loggerRef.current?.end("ended", progressRef.current?.fraction ?? null);
-    router.push("/");
-  }, [router]);
-
-  // --- Share (E1): the saved route's link ------------------------------------------
-  const routeId_saved = handoff?.route_id ?? null;
+    router.push(me.status === "signed_in" && routeId_saved ? "/me" : "/");
+  }, [router, me.status, routeId_saved]);
   const [shared, setShared] = useState<"idle" | "copied" | "failed">("idle");
   const share = useCallback(async () => {
     if (!routeId_saved) return;
@@ -435,7 +469,7 @@ export function DriveScreen({ routeId, units = DEFAULT_UNITS }: DriveScreenProps
 
   return (
     <Shell>
-      <RouteMap route={candidate.feature} guide={guideLine} locate={false} variant="fullscreen" onReady={onMapReady} />
+      <RouteMap route={candidate.feature} guide={guideLine} progress={progress?.fraction ?? 0} locate={false} variant="fullscreen" onReady={onMapReady} />
 
       {/* Top bar: the next turn (D2), or the route title for routes without steps */}
       <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-3 p-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
@@ -487,6 +521,14 @@ export function DriveScreen({ routeId, units = DEFAULT_UNITS }: DriveScreenProps
           {position.error}
         </div>
       )}
+      {lateSave?.kind === "failed" && !saveNoticeDismissed && (
+        <div role="status" className="absolute inset-x-3 top-20 flex items-start gap-2 rounded-xl border border-zinc-700 bg-zinc-950/90 px-3 py-2 text-xs text-zinc-200 backdrop-blur">
+          <span className="flex-1">This drive couldn&apos;t be saved, so it won&apos;t appear in My drives and has no link to share. The drive itself carries on.</span>
+          <button type="button" onClick={() => setSaveNoticeDismissed(true)} className="shrink-0 text-zinc-500 hover:text-zinc-300">
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Recentre ----------------------------------------------------------- */}
       {!following && (
@@ -519,11 +561,18 @@ export function DriveScreen({ routeId, units = DEFAULT_UNITS }: DriveScreenProps
           </div>
           {arrived ? (
             <div className="flex items-center gap-3">
-              <Flag className="size-6 text-amber-300" aria-hidden="true" />
-              <div>
+              <Flag className="size-6 shrink-0 text-amber-300" aria-hidden="true" />
+              <div className="min-w-0 flex-1">
                 <div className="text-lg font-semibold text-zinc-50">You&apos;ve arrived</div>
                 <div className="text-xs text-zinc-400">{formatDistance(candidate.feature.properties.distance_m / 1000, units)} driven</div>
               </div>
+              <button
+                type="button"
+                onClick={endDrive}
+                className="flex h-11 shrink-0 items-center gap-2 rounded-full bg-amber-400 px-4 text-sm font-semibold text-zinc-950 hover:bg-amber-300"
+              >
+                End drive
+              </button>
             </div>
           ) : (
             <div className="grid grid-cols-3 items-end gap-3">
