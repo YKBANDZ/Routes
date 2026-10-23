@@ -103,3 +103,39 @@ export type DriveTelemetryErrorCode = "invalid_request" | "db_unconfigured" | "d
 export type DriveTelemetryResponse =
   | { ok: true; id: string; inserted: number }
   | { ok: false; error: { code: DriveTelemetryErrorCode; message: string } };
+
+// -----------------------------------------------------------------------------
+//  Consent, retention and deletion (decided 2026-10-21, ISSUES.md #18)
+// -----------------------------------------------------------------------------
+
+/** The notice shown under "Start drive" and on My drives. One sentence pair; do not paraphrase per screen. */
+export const DRIVE_TELEMETRY_NOTICE =
+  "Routes records your position once a second during the drive to improve routing and turn cues. " +
+  "Drives made while signed in are linked to your account and can be deleted from My drives.";
+
+/**
+ * What `retain_drive_telemetry()` in db/schema.sql enforces: full 1 Hz detail
+ * for 30 days, then one fix per minute, then the whole drive is deleted six
+ * months after it started. Simulated drives follow the same rules.
+ */
+export const DRIVE_TELEMETRY_RETENTION = {
+  full_detail_days: 30,
+  thinned_fix_interval_s: 60,
+  delete_after_months: 6,
+} as const;
+
+/** Human version of the retention rule, for the "What is recorded?" disclosure. */
+export const DRIVE_TELEMETRY_RETENTION_NOTICE =
+  "Full detail is kept for 30 days, then thinned to one position a minute. Every drive is deleted six months after it started.";
+
+/**
+ * Body (or `?client_id=` query) of DELETE /api/drives: erase every drive this
+ * browser made without signing in. `client_id` is the random id the browser
+ * keeps in localStorage, so only the device that made the drives can delete them.
+ */
+export const DeleteDeviceDrivesRequestSchema = z.object({ client_id: z.uuid() });
+export type DeleteDeviceDrivesRequest = z.infer<typeof DeleteDeviceDrivesRequestSchema>;
+
+export type DeleteDeviceDrivesResponse =
+  | { ok: true; deleted: number }
+  | { ok: false; error: { code: DriveTelemetryErrorCode; message: string } };

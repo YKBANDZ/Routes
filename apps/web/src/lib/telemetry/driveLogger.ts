@@ -27,6 +27,15 @@ export function getClientId(): string {
   }
 }
 
+/** The browser's id if it has ever driven, without minting one (for "Delete this device's drive history"). */
+export function peekClientId(): string | null {
+  try {
+    return window.localStorage.getItem(CLIENT_ID_KEY) ?? memoryClientId;
+  } catch {
+    return memoryClientId;
+  }
+}
+
 export function newSessionId(): string {
   return crypto.randomUUID();
 }
