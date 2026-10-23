@@ -16,36 +16,17 @@ import { CircleAlert, LoaderCircle, RotateCcw, Send, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 
-import type { DriveQuery, RouteCandidate, SaveRouteResponse } from "@routes/shared";
+import type { DriveQuery, RouteCandidate } from "@routes/shared";
 
 import { useDrivePlanner } from "@/hooks/useDrivePlanner";
 import { useRoutePlanner } from "@/hooks/useRoutePlanner";
 import { useCurrentUser } from "@/lib/auth/currentUser";
 import { stashCandidate } from "@/lib/drive/handoff";
-import { saveRequestFor } from "@routes/shared";
+import { saveCandidate } from "@/lib/routes/saveClient";
 import { summariseCandidate } from "@routes/shared";
 import { newSessionId } from "@/lib/telemetry/driveLogger";
 import { cn } from "@/lib/utils/cn";
 
-/** How long "Start drive" waits for the save before driving with an unsaved route. */
-const SAVE_TIMEOUT_MS = 8000;
-
-/** Save the candidate as an unlisted route (E1); null when the save failed or timed out. */
-async function saveRoute(candidate: RouteCandidate, query: DriveQuery, prompt: string, model: string): Promise<string | null> {
-  if (candidate.source !== "generated") return candidate.community?.id ?? null;
-  try {
-    const response = await fetch("/api/routes/save", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(saveRequestFor(candidate, query, prompt, model)),
-      signal: AbortSignal.timeout(SAVE_TIMEOUT_MS),
-    });
-    const payload = (await response.json()) as SaveRouteResponse;
-    return payload.ok ? payload.id : null;
-  } catch {
-    return null;
-  }
-}
 import { DriveIntentSummary } from "./DriveIntentSummary";
 import { SmartTagBar } from "./SmartTagBar";
 
@@ -74,16 +55,26 @@ export function AIDrivePlanner() {
 
   // Save the chosen candidate (E1) so the drive has a shareable id, then hand
   // it to the drive screen (D1) via sessionStorage with what the telemetry
-  // session records about this choice. A failed save still starts the drive.
+  // session records about this choice. A failed save still starts the drive;
+  // the drive screen retries it and reports the failure (D4).
   const [startingDrive, setStartingDrive] = useState(false);
   const startDrive = useCallback(
     async (candidate: RouteCandidate, query: DriveQuery) => {
       if (startingDrive) return;
       setStartingDrive(true);
-      const route_id = await saveRoute(candidate, query, state.prompt, state.result?.model ?? "");
+      const prompt = state.prompt;
+      const model = state.result?.model ?? "";
+      const saved = await saveCandidate(candidate, query, prompt, model);
       const offered = routing.candidates.map(summariseCandidate);
       const chosen = Math.max(0, routing.candidates.indexOf(candidate));
-      const id = stashCandidate(candidate, query.avoid, { query, offered, chosen_index: chosen, session_id: newSessionId(), route_id });
+      const id = stashCandidate(candidate, query.avoid, {
+        query,
+        offered,
+        chosen_index: chosen,
+        session_id: newSessionId(),
+        route_id: saved.id,
+        pending_save: saved.error !== null && candidate.source === "generated" ? { prompt, model, error: saved.error } : null,
+      });
       setStartingDrive(false);
       if (id) router.push(`/drive/${encodeURIComponent(id)}`);
     },
