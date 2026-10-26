@@ -26,6 +26,7 @@ import {
 } from "@routes/shared";
 
 import { RouteMap } from "@/components/map/RouteMap";
+import { TelemetryDisclosure } from "@/components/telemetry/DriveTelemetryNotice";
 import type { RoutePlannerError, RoutePlannerStatus } from "@/hooks/useRoutePlanner";
 import { clarifyingQuestion } from "@routes/shared";
 import { cn } from "@/lib/utils/cn";
@@ -380,25 +381,29 @@ export function DriveIntentSummary({
           {startingDrive ? "Saving your route…" : "Start drive"}
         </button>
       )}
+      {/* Telemetry notice (ISSUES.md #18): one short line, the full wording one tap away. */}
       {selected && onStartDrive && !isRouting && (
-        <p className="-mt-2 text-center text-[11px] text-zinc-500">
-          {signedIn ? (
-            "This drive is saved to My drives. Drives are logged to improve the routing."
-          ) : (
-            <>
-              Drives are logged anonymously to improve the routing.
-              {signedIn === false && (
-                <>
-                  {" "}
-                  <Link href="/sign-in?next=%2F" className="text-amber-300/90 underline-offset-2 hover:underline">
-                    Sign in
-                  </Link>{" "}
-                  to find this drive again later.
-                </>
-              )}
-            </>
-          )}
-        </p>
+        <div className="-mt-2 flex flex-col gap-1">
+          <p className="text-center text-[11px] text-zinc-500">
+            {signedIn ? (
+              "Saved to My drives. Your position is recorded during the drive."
+            ) : (
+              <>
+                Your position is recorded during the drive.
+                {signedIn === false && (
+                  <>
+                    {" "}
+                    <Link href="/sign-in?next=%2F" className="text-amber-300/90 underline-offset-2 hover:underline">
+                      Sign in
+                    </Link>{" "}
+                    to find this drive again later.
+                  </>
+                )}
+              </>
+            )}
+          </p>
+          <TelemetryDisclosure />
+        </div>
       )}
 
       <button
