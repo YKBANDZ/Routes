@@ -191,6 +191,69 @@ jobs:
             IF (SELECT upvote_count FROM routes WHERE source = 'ai_generated') <> 0 THEN RAISE EXCEPTION 'withdrawing the vote should reset upvote_count'; END IF;
           END $$;
           SQL
+      - name: Telemetry retention and device deletion (ISSUES #18)
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          -- Decided 2026-10-21: 30 days of 1 Hz detail, then one fix per minute, deleted 6 months after started_at.
+          -- Three anonymous drives from one browser (client_id …0b): 45 days old (180 fixes over three
+          -- whole minutes, plus a cue and an end), 7 months old, and from today; one signed-in drive from
+          -- the same browser from today.
+          INSERT INTO drive_sessions (id, client_id, candidate_id, source, distance_m, duration_s, offered, started_at, simulated) VALUES
+            ('0b000000-0000-4000-8000-00000000004d', '0b000000-0000-4000-8000-00000000000b', 'loop-1', 'generated', 30000, 3600, '[]', date_trunc('minute', now() - interval '45 days'), true),
+            ('0b000000-0000-4000-8000-0000000007a0', '0b000000-0000-4000-8000-00000000000b', 'loop-2', 'generated', 30000, 3600, '[]', now() - interval '7 months', false),
+            ('0b000000-0000-4000-8000-000000000001', '0b000000-0000-4000-8000-00000000000b', 'loop-3', 'generated', 30000, 3600, '[]', now(), false);
+          INSERT INTO drive_sessions (id, client_id, user_id, candidate_id, source, distance_m, duration_s, offered, started_at)
+          VALUES ('0b000000-0000-4000-8000-000000000002', '0b000000-0000-4000-8000-00000000000b', '9a1b2c3d-0000-4000-8000-000000000001', 'loop-4', 'generated', 30000, 3600, '[]', now());
+          INSERT INTO drive_events (session_id, recorded_at, kind, lng, lat)
+          SELECT s.id, s.started_at + make_interval(secs => n), 'fix', -0.1144 + n * 0.00001, 50.9216
+            FROM drive_sessions s, generate_series(0, 179) AS n
+           WHERE s.id IN ('0b000000-0000-4000-8000-00000000004d', '0b000000-0000-4000-8000-0000000007a0', '0b000000-0000-4000-8000-000000000001');
+          INSERT INTO drive_events (session_id, recorded_at, kind, data) VALUES
+            ('0b000000-0000-4000-8000-00000000004d', now() - interval '45 days' + interval '90 seconds', 'cue', '{"index":1,"maneuver_type":"turn","distance_m":300}'),
+            ('0b000000-0000-4000-8000-00000000004d', now() - interval '45 days' + interval '3 minutes', 'end', '{"outcome":"arrived","completed_fraction":1}');
+          SELECT * FROM retain_drive_telemetry();
+          SELECT s.candidate_id, s.thinned_at IS NOT NULL AS thinned,
+                 count(*) FILTER (WHERE e.kind = 'fix') AS fixes, count(*) FILTER (WHERE e.kind <> 'fix') AS other_events
+            FROM drive_sessions s LEFT JOIN drive_events e ON e.session_id = s.id
+           WHERE s.client_id = '0b000000-0000-4000-8000-00000000000b' GROUP BY 1, 2 ORDER BY 1;
+          DO $$
+          DECLARE r record;
+          BEGIN
+            IF EXISTS (SELECT 1 FROM drive_sessions WHERE id = '0b000000-0000-4000-8000-0000000007a0') THEN RAISE EXCEPTION 'a 7-month-old drive should be deleted'; END IF;
+            IF EXISTS (SELECT 1 FROM drive_events WHERE session_id = '0b000000-0000-4000-8000-0000000007a0') THEN RAISE EXCEPTION 'its events should cascade'; END IF;
+            IF (SELECT count(*) FROM drive_events WHERE session_id = '0b000000-0000-4000-8000-00000000004d' AND kind = 'fix') <> 3 THEN
+              RAISE EXCEPTION 'a 45-day-old drive should keep one fix per minute (got %)', (SELECT count(*) FROM drive_events WHERE session_id = '0b000000-0000-4000-8000-00000000004d' AND kind = 'fix');
+            END IF;
+            -- The first fix of each minute survives: all three kept fixes sit on a whole minute.
+            IF EXISTS (SELECT 1 FROM drive_events WHERE session_id = '0b000000-0000-4000-8000-00000000004d' AND kind = 'fix' AND recorded_at <> date_trunc('minute', recorded_at)) THEN
+              RAISE EXCEPTION 'thinning should keep the first fix of each minute';
+            END IF;
+            IF (SELECT count(*) FROM drive_events WHERE session_id = '0b000000-0000-4000-8000-00000000004d' AND kind <> 'fix') <> 2 THEN RAISE EXCEPTION 'non-fix events must survive thinning'; END IF;
+            IF (SELECT thinned_at IS NULL FROM drive_sessions WHERE id = '0b000000-0000-4000-8000-00000000004d') THEN RAISE EXCEPTION 'thinned sessions should be marked'; END IF;
+            IF (SELECT count(*) FROM drive_events WHERE session_id = '0b000000-0000-4000-8000-000000000001') <> 180 THEN RAISE EXCEPTION 'a fresh drive must keep full detail'; END IF;
+            -- Idempotent: a second run finds nothing to do.
+            SELECT * INTO r FROM retain_drive_telemetry();
+            IF r.deleted_sessions <> 0 OR r.thinned_sessions <> 0 OR r.deleted_fixes <> 0 THEN RAISE EXCEPTION 'second run should be a no-op (got %)', r; END IF;
+          END $$;
+          -- Mirrors apps/web/src/lib/db/drives.ts deleteDeviceDrives: the browser's anonymous drives go, the account's stay.
+          DELETE FROM drive_sessions WHERE client_id = '0b000000-0000-4000-8000-00000000000b' AND user_id IS NULL;
+          DO $$
+          BEGIN
+            IF (SELECT count(*) FROM drive_sessions WHERE client_id = '0b000000-0000-4000-8000-00000000000b') <> 1 THEN RAISE EXCEPTION 'device deletion should leave the signed-in drive'; END IF;
+            IF (SELECT user_id IS NULL FROM drive_sessions WHERE client_id = '0b000000-0000-4000-8000-00000000000b') THEN RAISE EXCEPTION 'the surviving drive should be the signed-in one'; END IF;
+          END $$;
+          -- Mirrors users.ts deleteMyDrives(userId, clientId): the account's drives and the device's anonymous ones together.
+          INSERT INTO drive_sessions (id, client_id, candidate_id, source, distance_m, duration_s, offered, started_at)
+          VALUES ('0b000000-0000-4000-8000-000000000003', '0b000000-0000-4000-8000-00000000000b', 'loop-5', 'generated', 30000, 3600, '[]', now());
+          DELETE FROM drive_sessions
+           WHERE user_id = '9a1b2c3d-0000-4000-8000-000000000001'
+              OR ('0b000000-0000-4000-8000-00000000000b'::uuid IS NOT NULL AND user_id IS NULL AND client_id = '0b000000-0000-4000-8000-00000000000b'::uuid);
+          DO $$
+          BEGIN
+            IF (SELECT count(*) FROM drive_sessions WHERE client_id = '0b000000-0000-4000-8000-00000000000b') <> 0 THEN RAISE EXCEPTION 'signed-in deletion should cover the device''s anonymous drives too'; END IF;
+            IF (SELECT count(*) FROM drive_sessions) <> 0 THEN RAISE EXCEPTION 'the E0 session belongs to the same user and should be gone as well'; END IF;
+          END $$;
+          SQL
       - name: Seed community routes
         run: npm run db:seed && npm run db:seed # second run must be a no-op
       - name: Community lookup (the planner's query, C2)
