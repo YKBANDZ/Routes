@@ -69,7 +69,11 @@ export const UpdateRouteRequestSchema = z
   .refine((v) => Object.keys(v).length > 0, { message: "Nothing to update." });
 export type UpdateRouteRequest = z.infer<typeof UpdateRouteRequestSchema>;
 
-/** DELETE /api/me/drives: the user's telemetry history is gone (ISSUES.md #18). */
+/**
+ * DELETE /api/me/drives[?client_id=<uuid>]: the user's telemetry history is gone
+ * (ISSUES.md #18), including the drives this browser made before signing in when
+ * its `client_id` is passed.
+ */
 export type DeleteDrivesResponse =
   | { ok: true; deleted: number }
   | { ok: false; error: { code: AuthErrorCode; message: string } };

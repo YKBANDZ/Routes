@@ -159,11 +159,17 @@ export async function listMyRoutes(userId: string): Promise<{ ok: true; routes: 
 }
 
 /** Delete the user's telemetry (sessions cascade to events). ISSUES.md #18. */
-export async function deleteMyDrives(userId: string): Promise<{ ok: true; deleted: number } | UsersDbError> {
+export async function deleteMyDrives(userId: string, clientId: string | null = null): Promise<{ ok: true; deleted: number } | UsersDbError> {
   const db = getDb();
   if (!db) return { ok: false, code: "db_unconfigured", message: "DATABASE_URL is not set." };
   try {
-    const rows = await db`DELETE FROM drive_sessions WHERE user_id = ${userId} RETURNING id`;
+    // The account's drives, plus the ones this browser made before signing in (ISSUES.md #18).
+    const rows = await db`
+      DELETE FROM drive_sessions
+       WHERE user_id = ${userId}
+          OR (${clientId}::uuid IS NOT NULL AND user_id IS NULL AND client_id = ${clientId}::uuid)
+       RETURNING id
+    `;
     return { ok: true, deleted: rows.length };
   } catch (error) {
     return { ok: false, code: "db_error", message: errorMessage(error) };
