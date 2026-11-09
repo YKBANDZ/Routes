@@ -63,8 +63,8 @@ Phase 1 delivered the AI parsing layer, the planner UI and the data model. Phase
       queries it before Mapbox; three strong matches (fit ≥ 0.5, total ≥ 0.55) skip generation,
       otherwise both pools compete on score. `RouteCandidate.source` / `community` drive a
       Community badge in the picker. `npm run db:seed` inserts three fixture routes; CI seeds and
-      runs the planner's query against PostGIS. Not yet exercised against Supabase from the dev Mac
-      (no IPv6 route, see ISSUES.md #12). (PR #13)
+      runs the planner's query against PostGIS. Verified live against Supabase on 2026-10-12
+      (ISSUES.md R3). (PR #13)
 - [x] **C3. `/api/routes/curate`.** Same body as `/plan`; runs `planRoutes` then `lib/ai/writeBlurbs.ts`:
       one structured-output Claude call (`BlurbsSchema`, cached system prompt in
       `lib/ai/blurbPrompts.ts`, low effort, 15 s timeout, no retries) writes one line per
@@ -94,7 +94,7 @@ Phase 1 delivered the AI parsing layer, the planner UI and the data model. Phase
       the line with a windowed, forward-biased search (loops and doubling-back roads stay monotonic)
       and reports off-route distance, remaining distance/time and heading. `useDrivePosition` wraps
       `watchPosition`; `?sim=1&speed=<m/s>` plays a fake GPS along the route in development. (PR #16)
-      Not yet driven with real GPS.
+      Driven with real GPS on 2026-10-19 (ISSUES.md R4).
 - [x] **D2. Turn cues.** `RouteStep` (shared) is on `RouteCandidate.steps` (Directions steps incl.
       roundabout `exit`; community routes carry `[]`). `lib/drive/cues.ts` (pure, 12 tests) snaps each
       maneuver onto the line once, guided by the expected distance along so a road the loop runs twice
@@ -189,6 +189,7 @@ Phase 1 delivered the AI parsing layer, the planner UI and the data model. Phase
 The Expo app against the same API (`apps/web`, local dev server first, Vercel on the road).
 One PR per item into `develop`; each is proven by `npm run verify`, `npx expo export --platform ios`
 and a headless simulator screenshot. Background GPS can only be proven on a real phone.
+M1–M3 merged into `develop` on 2026-11-09 and have not yet run on a physical phone.
 
 - [x] **M1. Sign-in on the phone.** `lib/supabase.ts` (supabase-js with AsyncStorage, PKCE,
       token refresh paused in the background), `lib/auth/session.ts` (`useCurrentUser` store mirroring
@@ -198,7 +199,7 @@ and a headless simulator screenshot. Background GPS can only be proven on a real
       old Status rows). `lib/api.ts` sends `Authorization: Bearer <access token>` on every call.
       Env: `EXPO_PUBLIC_SUPABASE_URL` / `_ANON_KEY` / `EXPO_PUBLIC_MAPBOX_TOKEN` in
       `apps/mobile/.env.local` (mirrored from the web's). Needs `routes://auth/callback` in the
-      Supabase redirect allow-list (ISSUES #22).
+      Supabase redirect allow-list (ISSUES #22). (PR #27)
 - [x] **M2. Plan tab parity.** The planner's state machine is now `plannerReducer` in
       `@routes/shared` (`planner.ts`), used by both `useDrivePlanner` hooks; `clarify.ts`,
       `saved-routes.ts` (save request / row mapping / `isRouteId`), `telemetry-batcher.ts` and the
