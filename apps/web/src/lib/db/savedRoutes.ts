@@ -2,13 +2,13 @@
  * Saved AI routes in Postgres (E1): insert the chosen candidate as an
  * unlisted `routes` row, owned by the signed-in user when there is one (E2),
  * and read it back for the drive page. Authors can retitle, publish and
- * delete their routes. The pure mapping lives in lib/routes/saved.ts.
+ * delete their routes. The pure mapping lives in @routes/shared (saved-routes.ts).
  */
 import "server-only";
 
 import { DriveQuerySchema, type SaveRouteRequest, type SavedRoute, type UpdateRouteRequest } from "@routes/shared";
 
-import { savedRouteFromRow, tagsFor, type SavedRouteRow } from "@/lib/routes/saved";
+import { savedRouteFromRow, tagsFor, type SavedRouteRow } from "@routes/shared";
 
 import { getDb } from "./client";
 

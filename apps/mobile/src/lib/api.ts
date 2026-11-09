@@ -8,10 +8,15 @@
  */
 import {
   DEFAULT_DRIVE_CONTEXT,
+  type CurateRoutesRequest,
+  type CurateRoutesResponse,
   type DriveContext,
+  type GetRouteResponse,
   type MeResponse,
   type ParseDriveRequest,
   type ParseDriveResponse,
+  type SaveRouteRequest,
+  type SaveRouteResponse,
 } from "@routes/shared";
 
 import { getAccessToken } from "./auth/session";
@@ -83,4 +88,19 @@ export function parseDrive(
     context: { ...DEFAULT_DRIVE_CONTEXT, local_time_iso: new Date().toISOString(), ...context },
   };
   return request<ParseDriveResponse>("/api/ai/parse-drive", { method: "POST", body: JSON.stringify(body), signal });
+}
+
+/** DriveQuery → scored candidates with blurbs (C3). Same body as the web planner's. */
+export function curateRoutes(body: CurateRoutesRequest, signal?: AbortSignal): Promise<CurateRoutesResponse> {
+  return request<CurateRoutesResponse>("/api/routes/curate", { method: "POST", body: JSON.stringify(body), signal });
+}
+
+/** Save the chosen candidate as an unlisted route (E1); the signed-in driver becomes its author (E2). */
+export function saveRoute(body: SaveRouteRequest, signal?: AbortSignal): Promise<SaveRouteResponse> {
+  return request<SaveRouteResponse>("/api/routes/save", { method: "POST", body: JSON.stringify(body), signal });
+}
+
+/** A saved route rebuilt as a candidate (for "Drive this route" and shared links). */
+export function getRoute(id: string): Promise<GetRouteResponse> {
+  return request<GetRouteResponse>(`/api/routes/${encodeURIComponent(id)}`);
 }

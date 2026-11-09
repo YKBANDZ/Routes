@@ -23,7 +23,7 @@ import { useRoutePlanner } from "@/hooks/useRoutePlanner";
 import { useCurrentUser } from "@/lib/auth/currentUser";
 import { stashCandidate } from "@/lib/drive/handoff";
 import { saveCandidate } from "@/lib/routes/saveClient";
-import { summariseCandidate } from "@/lib/telemetry/batcher";
+import { summariseCandidate } from "@routes/shared";
 import { newSessionId } from "@/lib/telemetry/driveLogger";
 import { cn } from "@/lib/utils/cn";
 

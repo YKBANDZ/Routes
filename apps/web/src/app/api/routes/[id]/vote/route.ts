@@ -9,7 +9,7 @@ import { VoteRequestSchema, type VoteResponse } from "@routes/shared";
 
 import { currentUser } from "@/lib/auth/user";
 import { setVote } from "@/lib/db/votes";
-import { isRouteId } from "@/lib/routes/saved";
+import { isRouteId } from "@routes/shared";
 
 import { STATUS_BY_CODE } from "../../save/route";
 

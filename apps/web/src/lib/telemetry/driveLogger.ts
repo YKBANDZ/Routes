@@ -8,7 +8,7 @@
  */
 import type { DriveEvent, DriveOutcome, DriveStartRequest } from "@routes/shared";
 
-import { EventBatcher, shouldSampleFix } from "./batcher";
+import { EventBatcher, shouldSampleFix } from "@routes/shared";
 
 const CLIENT_ID_KEY = "routes:client_id";
 let memoryClientId: string | null = null;

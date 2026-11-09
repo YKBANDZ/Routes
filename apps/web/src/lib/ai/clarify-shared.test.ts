@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 
 import { DEFAULT_DRIVE_CONTEXT, ParseDriveRequestSchema, type DriveQuery } from "@routes/shared";
 
-import { FALLBACK_QUESTION, MAX_CLARIFICATIONS, clarifyingQuestion, needsClarification } from "./clarify";
+import { FALLBACK_QUESTION, MAX_CLARIFICATIONS, clarifyingQuestion, needsClarification } from "@routes/shared";
 import { mockParseDriveRequest } from "./mockParser";
 import { buildDriveParserUserMessage } from "./prompts";
 

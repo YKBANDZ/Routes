@@ -7,38 +7,23 @@
  * browser-only and soft-fails: a blocked storage just means the drive page
  * reports the route as unavailable.
  */
-import { DriveQuerySchema, type Avoidance, type DriveCandidateSummary, type DriveQuery, type RouteCandidate, type SavedRoute } from "@routes/shared";
+import {
+  DriveQuerySchema,
+  driveIdFor,
+  handoffFromSaved,
+  type Avoidance,
+  type DriveCandidateSummary,
+  type DriveHandoff,
+  type DriveQuery,
+  type PendingSave,
+  type RouteCandidate,
+} from "@routes/shared";
+
+/** The handoff shape and its helpers are shared with the mobile app (@routes/shared drive-handoff.ts); re-exported for existing callers. */
+export { driveIdFor, handoffFromSaved };
+export type { DriveHandoff, PendingSave };
 
 const PREFIX = "routes:drive:";
-
-/**
- * What the drive page needs: the candidate, the exclusions for a guide back
- * onto it (D3), and what the telemetry session records (the query, what the
- * picker offered, and a session id generated here so a reload keeps logging
- * into the same session).
- */
-export interface DriveHandoff {
-  candidate: RouteCandidate;
-  avoid: Avoidance[];
-  session_id: string | null;
-  query: DriveQuery | null;
-  offered: DriveCandidateSummary[];
-  chosen_index: number;
-  /** `routes.id` once the candidate has been saved (E1); the shareable drive id. */
-  route_id: string | null;
-  /**
-   * Set when "Start drive" could not save the route (D4): what the drive
-   * screen needs to try again (the prompt and model are provenance for the
-   * row) and the error code the planner saw, for telemetry.
-   */
-  pending_save: PendingSave | null;
-}
-
-export interface PendingSave {
-  prompt: string;
-  model: string;
-  error: string;
-}
 
 export interface StashOptions {
   query?: DriveQuery | null;
@@ -49,11 +34,6 @@ export interface StashOptions {
   pending_save?: PendingSave | null;
   /** Store under this id instead of the derived one (a late save keeps the URL's planner id). */
   key?: string;
-}
-
-/** The id used in the URL: the saved route's id when there is one, else the planner's own (e.g. "loop-45"). */
-export function driveIdFor(candidate: RouteCandidate, routeId: string | null = null): string {
-  return routeId ?? candidate.feature.properties.id;
 }
 
 /** Store the candidate for the drive page; returns the id to navigate to, or null when storage is unavailable. */
@@ -124,20 +104,6 @@ function isPendingSave(value: unknown): value is PendingSave {
 /** Load a stashed handoff, or null when it is missing or unreadable. */
 export function loadHandoff(id: string): DriveHandoff | null {
   return parseStashedHandoff(readStashedCandidate(id));
-}
-
-/** A handoff for a route loaded from the database (a shared link, or a new tab). */
-export function handoffFromSaved(route: SavedRoute, offered: DriveCandidateSummary[]): DriveHandoff {
-  return {
-    candidate: route.candidate,
-    avoid: route.query?.avoid ?? [],
-    session_id: null,
-    query: route.query,
-    offered,
-    chosen_index: 0,
-    route_id: route.id,
-    pending_save: null,
-  };
 }
 
 function isCandidate(value: unknown): value is RouteCandidate {

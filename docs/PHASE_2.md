@@ -199,10 +199,19 @@ and a headless simulator screenshot. Background GPS can only be proven on a real
       Env: `EXPO_PUBLIC_SUPABASE_URL` / `_ANON_KEY` / `EXPO_PUBLIC_MAPBOX_TOKEN` in
       `apps/mobile/.env.local` (mirrored from the web's). Needs `routes://auth/callback` in the
       Supabase redirect allow-list (ISSUES #22).
-- [ ] **M2. Plan tab parity.** Clarifying-question loop, "Build my route" (`POST /api/routes/curate`
-      with the device location or a named start), candidate picker (score, fit, blurb, Community
-      badge), "Start drive" saving through `POST /api/routes/save` and opening the drive screen. The
-      planner reducer and the clarify / saved-route helpers move to `@routes/shared`.
+- [x] **M2. Plan tab parity.** The planner's state machine is now `plannerReducer` in
+      `@routes/shared` (`planner.ts`), used by both `useDrivePlanner` hooks; `clarify.ts`,
+      `saved-routes.ts` (save request / row mapping / `isRouteId`), `telemetry-batcher.ts` and the
+      `DriveHandoff` type (`drive-handoff.ts`) moved there too, tests kept in `apps/web` against the
+      shared exports. Mobile: `hooks/useRoutePlanner` (expo-location foreground permission +
+      `POST /api/routes/curate`), `components/planner/IntentCard` (echo, clarifying loop with the
+      answered exchanges, stats, chips, confidence), `CandidatePicker` (distance / time, Community
+      badge with upvotes and start distance, match / fit, blurb, metrics line), Plan screen with
+      "Build my route" / "Build anyway" / "Try different roads", "Start drive" →
+      `lib/routes/saveClient.ts` (`POST /api/routes/save`, 12 s) → in-memory handoff
+      (`lib/drive/handoff.ts`) → `/drive/[routeId]` (a placeholder until M3; loads a saved route by id
+      for shared links). Dev aid: `?dev_prompt=…&dev_build=1&dev_start=1` on the Plan tab runs the
+      flow without taps. (PR #29)
 - [ ] **M3. Drive screen.** `@rnmapbox/maps`, heading-up camera, GPS arrow, remaining distance /
       time / arrival, turn cues, off-route banner with "Guide me back", driven part dimmed, arrival
       with End drive, telemetry to `/api/drives`. `lib/drive` (progress, cues, offroute) and the

@@ -28,7 +28,7 @@ import {
 import { RouteMap } from "@/components/map/RouteMap";
 import { TelemetryDisclosure } from "@/components/telemetry/DriveTelemetryNotice";
 import type { RoutePlannerError, RoutePlannerStatus } from "@/hooks/useRoutePlanner";
-import { clarifyingQuestion } from "@/lib/ai/clarify";
+import { clarifyingQuestion } from "@routes/shared";
 import { cn } from "@/lib/utils/cn";
 
 export interface DriveIntentSummaryProps {

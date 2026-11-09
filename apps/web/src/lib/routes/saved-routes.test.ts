@@ -11,7 +11,7 @@ import { SaveRouteRequestSchema, type DriveQuery, type RouteCandidate } from "@r
 import { measureRoute, scoreRoute } from "@/lib/curation/score";
 import { parseDirections, type DirectionsV5Response } from "@/lib/geo/directions-parse";
 
-import { isRouteId, saveRequestFor, savedRouteFromRow, tagsFor } from "./saved";
+import { isRouteId, saveRequestFor, savedRouteFromRow, tagsFor } from "@routes/shared";
 
 const FIXTURES = join(__dirname, "..", "curation", "__fixtures__");
 

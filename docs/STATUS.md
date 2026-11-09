@@ -136,7 +136,12 @@ phone (`lib/supabase.ts`: supabase-js + AsyncStorage, PKCE; `lib/auth/session.ts
 `useCurrentUser`, Google / Apple through the system auth sheet, email magic link or code,
 `routes://auth/callback` deep link), and every API call carries `Authorization: Bearer`
 (`lib/api.ts`). The Account tab shows the profile, a units switch, sign out and the API
-status rows. Env values live in `apps/mobile/.env.local` (`EXPO_PUBLIC_SUPABASE_URL`,
+status rows. M2 (`feature/mobile-plan`, stacked on M1): the Plan tab is at parity with the
+web planner: the shared `plannerReducer`, the clarifying loop, "Build my route" with the
+device location or a named start, the candidate picker (score, fit, blurb, Community
+badge) and "Start drive" saving the route and opening `/drive/[routeId]` (a placeholder
+until M3). `clarify`, `saved-routes`, `telemetry-batcher` and `DriveHandoff` now live in
+`@routes/shared`. Env values live in `apps/mobile/.env.local` (`EXPO_PUBLIC_SUPABASE_URL`,
 `EXPO_PUBLIC_SUPABASE_ANON_KEY`, `EXPO_PUBLIC_MAPBOX_TOKEN`, mirrored from the web's
 `.env.local`; see `.env.example`). Dev builds run on the iPhone 17 Pro simulator (headless,
 Xcode 27 beta); not yet installed on a physical phone. Map, routing, drive screen and the
@@ -154,7 +159,11 @@ com.routes.mobile`: the dev client reconnects to the last Metro URL on its own. 
 `simctl openurl` for navigation: every custom-scheme link raises a system "Open in Routes?"
 alert that only a tap clears (reboot the simulator to get rid of it). Instead set
 `EXPO_PUBLIC_DEV_START=/sign-in` (any route) in `apps/mobile/.env.local`, restart Metro and
-relaunch: `_layout.tsx` opens that screen on launch in development bundles. Screenshot with
+relaunch: `_layout.tsx` opens that screen on launch in development bundles. The Plan tab
+takes `/(tabs)?dev_prompt=<url-encoded prompt>&dev_build=1&dev_start=1` to type, parse,
+build and start a drive on launch (a named start such as "from Ditchling" avoids the
+location prompt; every launch saves a route, so clear the variable afterwards). When
+candidates arrive the Plan screen scrolls to them. Screenshot with
 `xcrun simctl io booted screenshot <file>`. The bearer transport was proven with a scratch
 script: admin `generateLink` → `verifyOtp` → `GET /api/me` with the token returns the user.
 
