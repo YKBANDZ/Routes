@@ -13,7 +13,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 
 import type { LngLat } from "@routes/shared";
 
-import { bearingAlong, pointAlong, type RouteTrack } from "@/lib/drive/progress";
+import { bearingAlong, pointAlong, type RouteTrack } from "@routes/shared";
 
 export interface DriveFix {
   position: LngLat;

@@ -7,9 +7,10 @@
  * GPS noise cannot skip a turn and a loop's end never shadows its start.
  * Pure: no browser or map imports.
  */
-import type { DistanceUnit, RouteStep } from "@routes/shared";
+import type { RouteStep } from "./routes";
+import type { DistanceUnit } from "./units";
 
-import { locateOnRoute, type RouteProgress, type RouteTrack } from "./progress";
+import { locateOnRoute, type RouteProgress, type RouteTrack } from "./drive-progress";
 
 export interface RouteCue {
   /** Index into the candidate's `steps`. */

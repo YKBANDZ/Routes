@@ -12,8 +12,8 @@ import type { RouteFeature, RouteStep } from "@routes/shared";
 
 import { parseDirections, type DirectionsV5Response } from "@/lib/geo/directions-parse";
 
-import { CUE_PASSED_M, buildCues, formatCueDistance, nextCue, primaryInstruction } from "./cues";
-import { buildTrack, pointAlong, locateOnRoute } from "./progress";
+import { CUE_PASSED_M, buildCues, formatCueDistance, nextCue, primaryInstruction } from "@routes/shared";
+import { buildTrack, pointAlong, locateOnRoute } from "@routes/shared";
 
 const FIXTURES = join(__dirname, "..", "curation", "__fixtures__");
 

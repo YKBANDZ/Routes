@@ -22,7 +22,7 @@ import {
   locateOnRoute,
   pickHeading,
   pointAlong,
-} from "./progress";
+} from "@routes/shared";
 
 const FIXTURES = join(__dirname, "..", "curation", "__fixtures__");
 

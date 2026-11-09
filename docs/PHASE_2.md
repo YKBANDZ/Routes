@@ -212,10 +212,19 @@ and a headless simulator screenshot. Background GPS can only be proven on a real
       (`lib/drive/handoff.ts`) → `/drive/[routeId]` (a placeholder until M3; loads a saved route by id
       for shared links). Dev aid: `?dev_prompt=…&dev_build=1&dev_start=1` on the Plan tab runs the
       flow without taps. (PR #29)
-- [ ] **M3. Drive screen.** `@rnmapbox/maps`, heading-up camera, GPS arrow, remaining distance /
-      time / arrival, turn cues, off-route banner with "Guide me back", driven part dimmed, arrival
-      with End drive, telemetry to `/api/drives`. `lib/drive` (progress, cues, offroute) and the
-      telemetry batcher move to `@routes/shared`.
+- [x] **M3. Drive screen.** `lib/drive/{progress,cues,offroute}.ts` moved to `@routes/shared`
+      (`drive-progress.ts`, `drive-cues.ts`, `drive-offroute.ts`; `bearingDeg` / `bearingDelta` now in
+      shared `geo.ts`, re-exported by the scorer), tests kept in `apps/web` against the shared exports.
+      Mobile: `@rnmapbox/maps` 10.3 on Mapbox SDK v11 (no download token needed; `lib/map/mapbox.ts`
+      sets the public token), `components/drive/DriveMap` (dark style, route casing + line with the
+      driven part dimmed through `line-gradient`, dashed guide line, arrow MarkerView rotated against
+      the map bearing, heading-up pitched camera via `Camera.setCamera`, a gesture pauses following),
+      `hooks/useDrivePosition` (expo-location `watchPositionAsync` at navigation accuracy, or the
+      simulated playback with `sim` / `speed` / `from` / `detour` params), `lib/telemetry/driveLogger`
+      (shared `EventBatcher`, flush on background, `client_id` in AsyncStorage), `/drive/[routeId]`
+      (cue banner, off-route banner with "Guide me back" → `POST /api/routes/rejoin`, remaining /
+      time / arrival / speed, progress bar, "You've arrived" + End drive, Share sheet, keep-awake,
+      late-save retry logging D4's `save_failed` event). (PR #30)
 - [ ] **M4. Background GPS recorder.** `expo-location` background task → `drive_recordings` /
       `recording_points` through new API routes, pause / resume, stop → `finalize_drive_recording`.
 - [ ] **M5. Explore and My drives.** `GET /api/explore` with "Drive this route", `GET /api/me/routes`.

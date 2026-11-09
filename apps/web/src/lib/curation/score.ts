@@ -18,6 +18,8 @@
  *   ~ 300+                1.20+       Cat and Fiddle (A537)
  */
 import {
+  bearingDeg,
+  bearingDelta,
   haversineM,
   type DriveQuery,
   type ElevationStats,
@@ -32,6 +34,9 @@ import {
   type SpeedBands,
   ROAD_CLASSES,
 } from "@routes/shared";
+
+/** Bearing helpers now live in @routes/shared (shared with the drive screen); re-exported for existing callers. */
+export { bearingDeg, bearingDelta };
 
 /** What the scorer needs from a route. `DirectionsRoute` satisfies this structurally. */
 export interface ScorableRoute {
@@ -49,21 +54,6 @@ export interface ScorableRoute {
 /* -------------------------------------------------------------------------- */
 
 /** Initial bearing in degrees (0..360) from a to b. */
-export function bearingDeg(a: LngLat, b: LngLat): number {
-  const toRad = (d: number) => (d * Math.PI) / 180;
-  const lat1 = toRad(a[1]);
-  const lat2 = toRad(b[1]);
-  const dLng = toRad(b[0] - a[0]);
-  const y = Math.sin(dLng) * Math.cos(lat2);
-  const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLng);
-  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
-}
-
-/** Smallest absolute difference between two bearings, 0..180. */
-export function bearingDelta(a: number, b: number): number {
-  const d = Math.abs(a - b) % 360;
-  return d > 180 ? 360 - d : d;
-}
 
 /** Signed turn from bearing a to b, -180..180 (positive = clockwise). */
 export function signedBearingDelta(a: number, b: number): number {

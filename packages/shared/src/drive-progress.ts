@@ -8,9 +8,8 @@
  * fix; at the scale of one route segment (tens of metres) the error is far
  * below GPS accuracy.
  */
-import { haversineM, type LngLat, type RouteFeature } from "@routes/shared";
+import { bearingDeg, haversineM, type LngLat, type RouteFeature } from "./geo";
 
-import { bearingDeg } from "@/lib/curation/score";
 
 /** Everything the UI needs about a route, computed once. */
 export interface RouteTrack {
