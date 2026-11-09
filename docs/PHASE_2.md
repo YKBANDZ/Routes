@@ -178,9 +178,35 @@ Phase 1 delivered the AI parsing layer, the planner UI and the data model. Phase
       vote on any non-private route; the trigger keeps `upvote_count`. Anonymous visitors see a
       sign-in link. CI smoke-tests publish → vote → feed → withdraw. (PR #23, stacked on #22)
 
-## F. Deferred to Phase 3
+## F. Deferred
 
-- Background-capable GPS recorder (`recording_points` streaming, pause/resume, `finalize_drive_recording`).
 - AI tag suggestion for recorded paths (geometry stats → Claude → `ai_suggested_tags`).
 - Reviews, comments, following, notifications.
 - PWA install + offline tiles for the active route.
+
+# Phase 3 — Mobile parity (`apps/mobile`)
+
+The Expo app against the same API (`apps/web`, local dev server first, Vercel on the road).
+One PR per item into `develop`; each is proven by `npm run verify`, `npx expo export --platform ios`
+and a headless simulator screenshot. Background GPS can only be proven on a real phone.
+
+- [x] **M1. Sign-in on the phone.** `lib/supabase.ts` (supabase-js with AsyncStorage, PKCE,
+      token refresh paused in the background), `lib/auth/session.ts` (`useCurrentUser` store mirroring
+      the web's `currentUser.ts`; Google / Apple through `expo-web-browser`'s auth sheet, email magic
+      link or 6-digit code, `completeSignIn` for `?code=`, `token_hash` and implicit tokens),
+      `routes://auth/callback` screen, `/sign-in` modal, Account tab (profile, units, sign out, the
+      old Status rows). `lib/api.ts` sends `Authorization: Bearer <access token>` on every call.
+      Env: `EXPO_PUBLIC_SUPABASE_URL` / `_ANON_KEY` / `EXPO_PUBLIC_MAPBOX_TOKEN` in
+      `apps/mobile/.env.local` (mirrored from the web's). Needs `routes://auth/callback` in the
+      Supabase redirect allow-list (ISSUES #22).
+- [ ] **M2. Plan tab parity.** Clarifying-question loop, "Build my route" (`POST /api/routes/curate`
+      with the device location or a named start), candidate picker (score, fit, blurb, Community
+      badge), "Start drive" saving through `POST /api/routes/save` and opening the drive screen. The
+      planner reducer and the clarify / saved-route helpers move to `@routes/shared`.
+- [ ] **M3. Drive screen.** `@rnmapbox/maps`, heading-up camera, GPS arrow, remaining distance /
+      time / arrival, turn cues, off-route banner with "Guide me back", driven part dimmed, arrival
+      with End drive, telemetry to `/api/drives`. `lib/drive` (progress, cues, offroute) and the
+      telemetry batcher move to `@routes/shared`.
+- [ ] **M4. Background GPS recorder.** `expo-location` background task → `drive_recordings` /
+      `recording_points` through new API routes, pause / resume, stop → `finalize_drive_recording`.
+- [ ] **M5. Explore and My drives.** `GET /api/explore` with "Drive this route", `GET /api/me/routes`.

@@ -14,6 +14,7 @@ export const colors = {
   accentText: "#0b0d10",
   danger: "#fb7185",
   info: "#7dd3fc",
+  success: "#34d399",
 } as const;
 
 export const spacing = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32 } as const;

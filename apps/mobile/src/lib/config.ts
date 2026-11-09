@@ -20,3 +20,17 @@ function inferDevApiUrl(): string {
 export const API_URL: string = (process.env.EXPO_PUBLIC_API_URL ?? inferDevApiUrl()).replace(/\/$/, "");
 
 export const APP_VERSION: string = Constants.expoConfig?.version ?? "0.0.0";
+
+/**
+ * Supabase project URL and publishable key, the same values as the web app's
+ * NEXT_PUBLIC_SUPABASE_*. A pasted `/rest/v1/` service URL is trimmed to the
+ * project URL. Both empty = sign-in unavailable, the app stays anonymous.
+ */
+export const SUPABASE_URL: string = (process.env.EXPO_PUBLIC_SUPABASE_URL ?? "")
+  .trim()
+  .replace(/\/(rest|auth|storage|realtime|functions)\/v1\/?$/i, "")
+  .replace(/\/+$/, "");
+export const SUPABASE_ANON_KEY: string = (process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ?? "").trim();
+
+/** Mapbox public token (pk.…), the web app's NEXT_PUBLIC_MAPBOX_TOKEN. Empty = no map. */
+export const MAPBOX_TOKEN: string = (process.env.EXPO_PUBLIC_MAPBOX_TOKEN ?? "").trim();
